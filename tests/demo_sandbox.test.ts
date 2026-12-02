@@ -19,8 +19,8 @@ async function run() {
 
   try {
     // Record initial database counts to verify isolation
-    const initialUserCount = (db.prepare('SELECT COUNT(*) as count FROM users').get() as any)?.count || 0;
-    const initialContribCount = (db.prepare('SELECT COUNT(*) as count FROM contributions').get() as any)?.count || 0;
+    const initialUserCount = ((await db.prepare('SELECT COUNT(*) as count FROM users').get()) as any)?.count || 0;
+    const initialContribCount = ((await db.prepare('SELECT COUNT(*) as count FROM contributions').get()) as any)?.count || 0;
 
     // Test 1: Public unauthenticated access to GET /api/demo/dataset
     {
@@ -90,8 +90,8 @@ async function run() {
 
     // Test 4: Database isolation guarantee
     {
-      const afterUserCount = (db.prepare('SELECT COUNT(*) as count FROM users').get() as any)?.count || 0;
-      const afterContribCount = (db.prepare('SELECT COUNT(*) as count FROM contributions').get() as any)?.count || 0;
+      const afterUserCount = ((await db.prepare('SELECT COUNT(*) as count FROM users').get()) as any)?.count || 0;
+      const afterContribCount = ((await db.prepare('SELECT COUNT(*) as count FROM contributions').get()) as any)?.count || 0;
 
       if (afterUserCount !== initialUserCount || afterContribCount !== initialContribCount) {
         throw new Error('Database state changed during demo dataset queries. Strict isolation violated.');

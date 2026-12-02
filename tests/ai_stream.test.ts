@@ -9,7 +9,7 @@ process.env.DB_PATH = ':memory:';
 
 async function runAIStreamTests() {
   console.log('=== Running AI Engine & SSE Streaming Tests ===');
-  initDatabase();
+  await initDatabase();
 
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, resolve));

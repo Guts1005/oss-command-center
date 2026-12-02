@@ -6,7 +6,7 @@ import { decryptIntegrationToken } from './credentials.js';
 let isGlobalSyncRunning = false;
 
 export async function syncUser(userId: string): Promise<{ status: string; syncedAt: string; errors?: string[] }> {
-  const integrations = db.prepare(`
+  const integrations = await db.prepare(`
     SELECT id, platform, username, host, encrypted_token, token_iv, token_auth_tag
     FROM user_integrations
     WHERE user_id = ?
@@ -21,21 +21,21 @@ export async function syncUser(userId: string): Promise<{ status: string; synced
   }
 
   for (const integration of integrations) {
-    db.prepare("UPDATE user_integrations SET sync_status = 'syncing' WHERE id = ?").run(integration.id);
+    await db.prepare("UPDATE user_integrations SET sync_status = 'syncing' WHERE id = ?").run(integration.id);
 
     let decryptedToken: string | null = null;
     try {
       decryptedToken = decryptIntegrationToken(integration);
     } catch (err: any) {
       console.error(`[Sync Engine] Token decryption failed for integration ${integration.id}:`, err.message);
-      db.prepare("UPDATE user_integrations SET sync_status = 'failed', sync_error = 'Decryption failed' WHERE id = ?").run(integration.id);
+      await db.prepare("UPDATE user_integrations SET sync_status = 'failed', sync_error = 'Decryption failed' WHERE id = ?").run(integration.id);
       errors.push(`Token decryption failed for ${integration.platform}`);
       continue;
     }
 
     if (!decryptedToken) {
       const msg = 'Missing Personal Access Token. Reconnect this account with a valid PAT.';
-      db.prepare("UPDATE user_integrations SET sync_status = 'failed', sync_error = ? WHERE id = ?").run(msg, integration.id);
+      await db.prepare("UPDATE user_integrations SET sync_status = 'failed', sync_error = ? WHERE id = ?").run(msg, integration.id);
       errors.push(`${integration.platform}: ${msg}`);
       continue;
     }
@@ -47,7 +47,7 @@ export async function syncUser(userId: string): Promise<{ status: string; synced
         await syncGitLab(userId, integration.host, integration.username, decryptedToken);
       }
 
-      db.prepare(`
+      await db.prepare(`
         UPDATE user_integrations
         SET sync_status = 'success', sync_error = NULL, last_synced_at = ?
         WHERE id = ?
@@ -55,7 +55,7 @@ export async function syncUser(userId: string): Promise<{ status: string; synced
     } catch (err: any) {
       const errMsg = err.message || 'Unknown sync error';
       errors.push(`${integration.platform}: ${errMsg}`);
-      db.prepare(`
+      await db.prepare(`
         UPDATE user_integrations
         SET sync_status = 'failed', sync_error = ?
         WHERE id = ?
@@ -64,7 +64,10 @@ export async function syncUser(userId: string): Promise<{ status: string; synced
   }
 
   // Record completed sync in sync_meta table so telemetry reflects the latest manual sync
-  db.prepare("INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('last_synced_at', ?)").run(now);
+  await db.prepare(`
+    INSERT INTO sync_meta (key, value) VALUES ('last_synced_at', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(now);
 
   return {
     status: errors.length > 0 ? 'partial' : 'completed',
@@ -83,7 +86,7 @@ export async function syncAllUsers() {
   console.log('[Multi-Tenant Sync Engine] Starting cycle across all users...');
 
   try {
-    const users = db.prepare('SELECT DISTINCT user_id FROM user_integrations').all() as any[];
+    const users = await db.prepare('SELECT DISTINCT user_id FROM user_integrations').all() as any[];
     const userIds = new Set(users.map(u => u.user_id));
 
     for (const userId of userIds) {
@@ -95,7 +98,10 @@ export async function syncAllUsers() {
     }
 
     const finishedAt = new Date().toISOString();
-    db.prepare("INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('last_synced_at', ?)").run(finishedAt);
+    await db.prepare(`
+      INSERT INTO sync_meta (key, value) VALUES ('last_synced_at', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(finishedAt);
     console.log(`[Multi-Tenant Sync Engine] Cycle finished at ${finishedAt}`);
   } finally {
     isGlobalSyncRunning = false;
@@ -113,11 +119,11 @@ export function startPeriodicSync(intervalMinutes = 30) {
   }, ms);
 }
  
-export function getLastSyncTime(userId?: string): string | null {
+export async function getLastSyncTime(userId?: string): Promise<string | null> {
   if (userId) {
-    const row = db.prepare("SELECT MAX(last_synced_at) as val FROM user_integrations WHERE user_id = ?").get(userId) as any;
+    const row = await db.prepare("SELECT MAX(last_synced_at) as val FROM user_integrations WHERE user_id = ?").get(userId) as any;
     if (row?.val) return row.val;
   }
-  const row = db.prepare("SELECT value FROM sync_meta WHERE key = 'last_synced_at'").get() as any;
+  const row = await db.prepare("SELECT value FROM sync_meta WHERE key = 'last_synced_at'").get() as any;
   return row ? row.value : null;
 }

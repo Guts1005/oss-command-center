@@ -81,12 +81,12 @@ export async function triageContribution(contributionId: string, userId?: string
     params.push(userId);
   }
 
-  const contrib = db.prepare(query).get(...params) as any;
+  const contrib = await db.prepare(query).get(...params) as any;
   if (!contrib) {
     throw new Error('Contribution not found');
   }
 
-  const events = db.prepare(
+  const events = await db.prepare(
     'SELECT actor, type, review_state, body_excerpt, created_at FROM activity_events WHERE contribution_id = ? ORDER BY created_at DESC LIMIT 10'
   ).all(contributionId) as any[];
 
@@ -138,12 +138,12 @@ export async function suggestReply(contributionId: string, userId?: string): Pro
     params.push(userId);
   }
 
-  const contrib = db.prepare(query).get(...params) as any;
+  const contrib = await db.prepare(query).get(...params) as any;
   if (!contrib) {
     throw new Error('Contribution not found');
   }
 
-  const events = db.prepare(
+  const events = await db.prepare(
     'SELECT actor, type, review_state, body_excerpt, created_at FROM activity_events WHERE contribution_id = ? ORDER BY created_at DESC LIMIT 8'
   ).all(contributionId) as any[];
 
@@ -205,7 +205,7 @@ export async function askPlatformCopilot(userQuestion: string, userId?: string, 
       }
       const noteId = `note_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       try {
-        db.prepare(`
+        await db.prepare(`
           INSERT INTO developer_notes (id, user_id, content, target_date, is_completed, created_at)
           VALUES (?, ?, ?, ?, 0, ?)
         `).run(noteId, userId, rawContent, targetDate, now.toISOString());
@@ -224,7 +224,7 @@ export async function askPlatformCopilot(userQuestion: string, userId?: string, 
 
   const showNotesRegex = /(?:show|view|list|get|what are)\s+(?:all\s+)?(?:the\s+)?(?:my\s+)?notes|show\s+notes/i;
   if (showNotesRegex.test(userQuestion) && userId) {
-    const activeNotes = db.prepare(
+    const activeNotes = await db.prepare(
       "SELECT id, content, target_date, created_at FROM developer_notes WHERE user_id = ? AND is_completed = 0 ORDER BY created_at DESC LIMIT 10"
     ).all(userId) as any[];
 
@@ -238,17 +238,22 @@ export async function askPlatformCopilot(userQuestion: string, userId?: string, 
     return `${noteText}\n\n\`\`\`action\n{"type": "SHOW_NOTES", "payload": true}\n\`\`\``;
   }
 
+  const todayUtcStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const yesterdayUtcStartIso = new Date(todayUtcStart.getTime() - 24 * 3600 * 1000).toISOString();
+  const rolling48hAgoIso = new Date(now.getTime() - 48 * 3600 * 1000).toISOString();
+  const todayUtcStartIso = todayUtcStart.toISOString();
+
   const yesterdayQueryRegex = /(?:show|filter|display)\s+(?:me\s+)?(?:only\s+)?(?:prs|contributions|pull requests)\s+(?:i\s+)?(?:tackled|worked on|updated)?\s*yesterday/i;
   if (yesterdayQueryRegex.test(userQuestion) && userId) {
-    const yesterdayItems = db.prepare(`
+    const yesterdayItems = await db.prepare(`
       SELECT id, repo, number, title, action_needed, status, platform, last_activity_at
       FROM contributions
       WHERE user_id = ? AND (
-        date(last_activity_at) = date('now', '-1 day') 
-        OR (julianday('now') - julianday(last_activity_at)) BETWEEN 0.8 AND 2.0
+        (last_activity_at >= ? AND last_activity_at < ?)
+        OR (last_activity_at >= ? AND last_activity_at < ?)
       )
       ORDER BY last_activity_at DESC
-    `).all(userId) as any[];
+    `).all(userId, yesterdayUtcStartIso, todayUtcStartIso, rolling48hAgoIso, todayUtcStartIso) as any[];
 
     let summary = '';
     if (yesterdayItems.length === 0) {
@@ -270,28 +275,28 @@ export async function askPlatformCopilot(userQuestion: string, userId?: string, 
   // 2. Fetch User Metrics, Notes, and Temporal Activity
   let statsContext = '';
   if (userId) {
-    const total = (db.prepare('SELECT COUNT(*) as count FROM contributions WHERE user_id = ?').get(userId) as any)?.count || 0;
-    const actionNeeded = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND action_needed != 'none'").get(userId) as any)?.count || 0;
-    const inReview = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'in_review'").get(userId) as any)?.count || 0;
-    const awaitingMaintainer = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status IN ('open', 'opened', 'submitted', 'awaiting-reply') AND action_needed = 'none'").get(userId) as any)?.count || 0;
-    const activeItems = db.prepare(
+    const total = (await db.prepare('SELECT COUNT(*) as count FROM contributions WHERE user_id = ?').get(userId) as any)?.count || 0;
+    const actionNeeded = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND action_needed != 'none'").get(userId) as any)?.count || 0;
+    const inReview = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'in_review'").get(userId) as any)?.count || 0;
+    const awaitingMaintainer = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status IN ('open', 'opened', 'submitted', 'awaiting-reply') AND action_needed = 'none'").get(userId) as any)?.count || 0;
+    const activeItems = await db.prepare(
       "SELECT id, repo, number, title, action_needed, status, platform, last_activity_at FROM contributions WHERE user_id = ? ORDER BY last_activity_at DESC LIMIT 15"
     ).all(userId) as any[];
 
-    const activeNotes = db.prepare(
+    const activeNotes = await db.prepare(
       "SELECT id, content, target_date, created_at FROM developer_notes WHERE user_id = ? AND is_completed = 0 ORDER BY created_at DESC LIMIT 10"
     ).all(userId) as any[];
 
     // Activity from yesterday or past 48h
-    const yesterdayItems = db.prepare(`
+    const yesterdayItems = await db.prepare(`
       SELECT id, repo, number, title, action_needed, status, platform, last_activity_at
       FROM contributions
       WHERE user_id = ? AND (
-        date(last_activity_at) = date('now', '-1 day') 
-        OR (julianday('now') - julianday(last_activity_at)) BETWEEN 1.0 AND 2.0
+        (last_activity_at >= ? AND last_activity_at < ?)
+        OR (last_activity_at >= ? AND last_activity_at < ?)
       )
       ORDER BY last_activity_at DESC
-    `).all(userId) as any[];
+    `).all(userId, yesterdayUtcStartIso, todayUtcStartIso, rolling48hAgoIso, todayUtcStartIso) as any[];
 
     statsContext = `Temporal Calendar Context:
 - Today: ${todayStr} (${dayOfWeek})

@@ -15,7 +15,7 @@ process.env.DB_PATH = ':memory:';
 
 export async function runN8nPipelineTests() {
   console.log('=== Running Outbound n8n Webhook Pipeline Integration Tests ===');
-  initDatabase();
+  await initDatabase();
 
   const testSecret = 'n8n_super_secret_test_key_4096';
 
@@ -92,12 +92,12 @@ export async function runN8nPipelineTests() {
     const passwordHash = await hashPassword('ValidPass123!');
     const now = new Date().toISOString();
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(userId, userEmail, passwordHash, 'n8n Test Engineer', now, now);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO user_settings (
         user_id, audio_chime_enabled, sync_cadence_minutes,
         n8n_webhook_url, n8n_webhook_secret,
@@ -105,7 +105,7 @@ export async function runN8nPipelineTests() {
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(userId, 1, 30, 'http://127.0.0.1:9876/webhook/oss', testSecret, now, now);
 
-    const saved = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const saved = (await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId)) as any;
     assert.strictEqual(saved.n8n_webhook_url, 'http://127.0.0.1:9876/webhook/oss');
     assert.strictEqual(saved.n8n_webhook_secret, testSecret);
 
@@ -150,7 +150,7 @@ export async function runN8nPipelineTests() {
   const mockN8nUrl = `http://127.0.0.1:${mockPort}/webhook/oss-events`;
 
   // Update user setting with active mock n8n server URL
-  db.prepare(`
+  await db.prepare(`
     UPDATE user_settings
     SET n8n_webhook_url = ?, n8n_webhook_secret = ?
     WHERE user_id = ?
@@ -256,7 +256,7 @@ export async function runN8nPipelineTests() {
         const token = generateSessionToken();
         const nowIso = new Date().toISOString();
         const expiresAt = new Date(Date.now() + 3600000).toISOString();
-        db.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(token, userId, expiresAt, nowIso);
+        await db.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(token, userId, expiresAt, nowIso);
 
         // 1. Missing URL test returns 400
         const badReq = await apiClient.post('/settings/n8n-test', { n8n_webhook_url: '' }, {

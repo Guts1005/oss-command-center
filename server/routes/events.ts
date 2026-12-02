@@ -12,12 +12,12 @@ eventsRouter.use(optionalAuth);
  * Real-time Server-Sent Events stream for connected HUD clients.
  * Authenticates via session cookie or ?token=<sessionToken> query parameter.
  */
-eventsRouter.get('/', (req: AuthenticatedRequest, res: Response) => {
+eventsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   let userId = req.user?.id;
 
   // Fallback to query token if EventSource client passed token in URL
   if (!userId && req.query.token && typeof req.query.token === 'string') {
-    const session = db.prepare(`
+    const session = await db.prepare(`
       SELECT s.user_id, s.expires_at 
       FROM sessions s 
       WHERE s.id = ?

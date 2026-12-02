@@ -8,7 +8,7 @@ import { Server } from 'http';
 async function testApi() {
   console.log('🧪 Running OSS Command Center End-to-End API Integration Suite...\n');
 
-  initDatabase();
+  await initDatabase();
 
   const app = express();
   app.use(express.json());

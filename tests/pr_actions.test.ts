@@ -9,7 +9,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { apiRouter } from '../server/routes/index.js';
 
-initDatabase();
+await initDatabase();
 
 const app = express();
 app.use(express.json());
@@ -86,12 +86,12 @@ async function run() {
     const passwordHash = await hashPassword('SecretPass123!');
     const now = new Date().toISOString();
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(userId, `action_user_${Date.now()}@example.com`, passwordHash, 'Action Tester', now, now);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO sessions (id, user_id, expires_at, created_at)
       VALUES (?, ?, ?, ?)
     `).run(token, userId, new Date(Date.now() + 86400000).toISOString(), now);
@@ -100,7 +100,7 @@ async function run() {
     const testPrNum = 301;
     const testContribId = `gh:${testRepo}#${testPrNum}`;
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -144,7 +144,7 @@ async function run() {
     // Store encrypted GitHub token for user
     const pat = 'ghp_mock_personal_access_token_12345';
     const enc = encryptSecret(pat);
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO user_integrations (
         id, user_id, platform, username, host, encrypted_token, token_iv, token_auth_tag,
         last_synced_at, sync_status, created_at
@@ -167,13 +167,13 @@ async function run() {
     }
 
     // Verify database state: action_needed was reset to 'none' because author replied
-    const contribAfterComment = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId) as any;
+    const contribAfterComment = (await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId)) as any;
     if (contribAfterComment.action_needed !== 'none') {
       throw new Error(`Test 4 Failed: Expected action_needed=none, got: ${contribAfterComment.action_needed}`);
     }
 
     // Verify activity event ledger contains the comment
-    const events = db.prepare('SELECT * FROM activity_events WHERE user_id = ? AND contribution_id = ?').all(userId, testContribId) as any[];
+    const events = (await db.prepare('SELECT * FROM activity_events WHERE user_id = ? AND contribution_id = ?').all(userId, testContribId)) as any[];
     const commentEvent = events.find((e) => e.type === 'comment');
     if (!commentEvent || !commentEvent.body_excerpt.includes('Benchmarked with 10k items')) {
       throw new Error('Test 4 Failed: Activity event ledger did not record comment');
@@ -195,7 +195,7 @@ async function run() {
       throw new Error('Test 5 Failed: Upstream requested_reviewers endpoint was not called');
     }
 
-    const contribAfterReviewReq = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId) as any;
+    const contribAfterReviewReq = (await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId)) as any;
     if (contribAfterReviewReq.status !== 'awaiting-reply') {
       throw new Error(`Test 5 Failed: Expected status=awaiting-reply, got: ${contribAfterReviewReq.status}`);
     }
@@ -216,7 +216,7 @@ async function run() {
       throw new Error('Test 6 Failed: Upstream single PR fetch endpoint was not called');
     }
 
-    const contribAfterSync = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId) as any;
+    const contribAfterSync = (await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId)) as any;
     if (contribAfterSync.title !== 'Upstream PR Title Refreshed') {
       throw new Error(`Test 6 Failed: Expected refreshed title, got: ${contribAfterSync.title}`);
     }

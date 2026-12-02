@@ -34,8 +34,8 @@ export interface UserDigestSummary {
 /**
  * Compiles a structured contribution digest for a specific user.
  */
-export function compileUserDigest(userId: string, cadence: 'daily' | 'weekly' = 'weekly'): UserDigestSummary {
-  const user = db.prepare('SELECT id, display_name, email FROM users WHERE id = ?').get(userId) as any;
+export async function compileUserDigest(userId: string, cadence: 'daily' | 'weekly' = 'weekly'): Promise<UserDigestSummary> {
+  const user = await db.prepare('SELECT id, display_name, email FROM users WHERE id = ?').get(userId) as any;
   if (!user) {
     throw new Error(`User ${userId} not found`);
   }
@@ -45,7 +45,7 @@ export function compileUserDigest(userId: string, cadence: 'daily' | 'weekly' = 
   const staleCutoffIso = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
 
   // 1. Fetch all open contributions
-  const openRows = db.prepare(`
+  const openRows = await db.prepare(`
     SELECT id, repo, number, title, status, action_needed, platform, url, last_activity_at
     FROM contributions
     WHERE user_id = ? AND status = 'open'
@@ -69,7 +69,7 @@ export function compileUserDigest(userId: string, cadence: 'daily' | 'weekly' = 
   }
 
   // 2. Fetch contributions merged within this cadence period
-  const mergedRows = db.prepare(`
+  const mergedRows = await db.prepare(`
     SELECT DISTINCT c.id, c.repo, c.number, c.title, c.status, c.action_needed, c.platform, c.url, c.last_activity_at
     FROM contributions c
     WHERE c.user_id = ? AND c.status = 'merged' AND c.last_activity_at >= ?

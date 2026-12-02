@@ -16,24 +16,24 @@ actionsRouter.use(actionLimiter);
 /**
  * Helper to fetch a contribution owned by the authenticated user.
  */
-function getUserContribution(userId: string, id: string): ContributionRecord | null {
-  const item = db.prepare(`
+async function getUserContribution(userId: string, id: string): Promise<ContributionRecord | null> {
+  const item = await db.prepare(`
     SELECT * FROM contributions 
     WHERE user_id = ? AND id = ?
   `).get(userId, id) as ContributionRecord | undefined;
   return item || null;
 }
 
-function getIntegrationForContribution(userId: string, contrib: ContributionRecord) {
+async function getIntegrationForContribution(userId: string, contrib: ContributionRecord) {
   if (contrib.platform === 'gitlab' && contrib.url) {
     try {
       const safeHost = validateExternalHost(new URL(contrib.url).origin, 'gitlab');
-      return getDecryptedUserIntegration(userId, 'gitlab', safeHost);
+      return await getDecryptedUserIntegration(userId, 'gitlab', safeHost);
     } catch {
       return null;
     }
   }
-  return getDecryptedUserIntegration(userId, contrib.platform);
+  return await getDecryptedUserIntegration(userId, contrib.platform);
 }
 
 /**
@@ -49,12 +49,12 @@ actionsRouter.post('/:id/actions/comment', requireAuth, async (req: Authenticate
     return res.status(400).json({ error: 'Comment body cannot be empty' });
   }
 
-  const contrib = getUserContribution(userId, contribId);
+  const contrib = await getUserContribution(userId, contribId);
   if (!contrib) {
     return res.status(404).json({ error: 'Contribution not found' });
   }
 
-  const creds = getIntegrationForContribution(userId, contrib);
+  const creds = await getIntegrationForContribution(userId, contrib);
   if (!creds) {
     return res.status(400).json({ 
       error: `Missing connected ${contrib.platform} token matching this host. Please connect your account in Linked Accounts.` 
@@ -93,7 +93,7 @@ actionsRouter.post('/:id/actions/comment', requireAuth, async (req: Authenticate
     }
 
     // Since the author just commented/replied, reset action_needed to 'none'
-    db.prepare(`
+    await db.prepare(`
       UPDATE contributions 
       SET action_needed = 'none', last_activity_at = ?, unread = 0
       WHERE user_id = ? AND id = ?
@@ -101,7 +101,7 @@ actionsRouter.post('/:id/actions/comment', requireAuth, async (req: Authenticate
 
     // Record activity event in local ledger
     const eventId = 'act_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO activity_events (id, user_id, contribution_id, actor, actor_avatar, type, body_excerpt, created_at)
       VALUES (?, ?, ?, ?, NULL, 'comment', ?, ?)
     `).run(eventId, userId, contribId, creds.username, comment.slice(0, 300), now);
@@ -141,7 +141,7 @@ actionsRouter.post('/:id/actions/request-review', requireAuth, async (req: Authe
   const contribId = req.params.id as string;
   const { reviewers } = req.body;
 
-  const contrib = getUserContribution(userId, contribId);
+  const contrib = await getUserContribution(userId, contribId);
   if (!contrib) {
     return res.status(404).json({ error: 'Contribution not found' });
   }
@@ -150,7 +150,7 @@ actionsRouter.post('/:id/actions/request-review', requireAuth, async (req: Authe
     return res.status(400).json({ error: 'Re-requesting review is currently supported on GitHub pull requests' });
   }
 
-  const creds = getIntegrationForContribution(userId, contrib);
+  const creds = await getIntegrationForContribution(userId, contrib);
   if (!creds) {
     return res.status(400).json({ error: 'Missing connected GitHub integration token' });
   }
@@ -172,14 +172,14 @@ actionsRouter.post('/:id/actions/request-review', requireAuth, async (req: Authe
     );
 
     // Reset action_needed to 'none' and status to 'awaiting-reply'
-    db.prepare(`
+    await db.prepare(`
       UPDATE contributions 
       SET action_needed = 'none', status = 'awaiting-reply', last_activity_at = ?, unread = 0
       WHERE user_id = ? AND id = ?
     `).run(now, userId, contribId);
 
     const eventId = 'act_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO activity_events (id, user_id, contribution_id, actor, actor_avatar, type, body_excerpt, created_at)
       VALUES (?, ?, ?, ?, NULL, 'review_requested', 'Re-requested maintainer review', ?)
     `).run(eventId, userId, contribId, creds.username, now);
@@ -214,12 +214,12 @@ actionsRouter.post('/:id/actions/sync', requireAuth, async (req: AuthenticatedRe
   const userId = req.user!.id;
   const contribId = req.params.id as string;
 
-  const contrib = getUserContribution(userId, contribId);
+  const contrib = await getUserContribution(userId, contribId);
   if (!contrib) {
     return res.status(404).json({ error: 'Contribution not found' });
   }
 
-  const creds = getIntegrationForContribution(userId, contrib);
+  const creds = await getIntegrationForContribution(userId, contrib);
   if (!creds) {
     return res.status(400).json({ error: `Missing connected ${contrib.platform} token matching this host` });
   }
@@ -235,10 +235,10 @@ actionsRouter.post('/:id/actions/sync', requireAuth, async (req: AuthenticatedRe
       const glType: 'merge_requests' | 'issues' = contrib.type === 'issue' ? 'issues' : 'merge_requests';
       updated = await fetchAndHydrateGitLabUrl(userId, creds.host, contrib.repo, glType, contrib.number, creds.token);
     } else {
-      updated = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, contribId);
+      updated = await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, contribId);
     }
 
-    const events = db.prepare('SELECT * FROM activity_events WHERE user_id = ? AND contribution_id = ? ORDER BY created_at ASC').all(userId, contribId);
+    const events = await db.prepare('SELECT * FROM activity_events WHERE user_id = ? AND contribution_id = ? ORDER BY created_at ASC').all(userId, contribId);
 
     return res.status(200).json({
       success: true,

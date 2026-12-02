@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import crypto from 'crypto';
-import { db } from '../db.js';
+import { db, runInTransaction } from '../db.js';
 import { requireAuth, AuthenticatedRequest } from '../middleware/auth.js';
 import { encryptSecret } from '../security/crypto.js';
 import { syncUser } from '../sync/multi_engine.js';
@@ -25,9 +25,9 @@ const IntegrationInputSchema = z.object({
 });
 
 // GET /api/integrations - List connected integrations
-integrationsRouter.get('/', (req: AuthenticatedRequest, res) => {
+integrationsRouter.get('/', async (req: AuthenticatedRequest, res) => {
   const userId = req.user!.id;
-  const rows = db.prepare(`
+  const rows = await db.prepare(`
     SELECT id, platform, username, host, last_synced_at, sync_status, sync_error, created_at,
            (encrypted_token IS NOT NULL) as has_token
     FROM user_integrations
@@ -86,7 +86,7 @@ integrationsRouter.post('/', async (req: AuthenticatedRequest, res) => {
     const now = new Date().toISOString();
     const integrationId = crypto.randomUUID();
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO user_integrations (
         id, user_id, platform, username, host, encrypted_token, token_iv, token_auth_tag, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -118,14 +118,14 @@ integrationsRouter.post('/', async (req: AuthenticatedRequest, res) => {
 });
 
 // DELETE /api/integrations/:id - Remove integration and cascade clean up harvested contributions
-integrationsRouter.delete('/:id', (req: AuthenticatedRequest, res) => {
+integrationsRouter.delete('/:id', async (req: AuthenticatedRequest, res) => {
   const userId = req.user!.id;
   const { id } = req.params;
   const keepContributions = req.query.keep_contributions === 'true';
 
   try {
     // 1. Fetch integration details to identify platform
-    const integration = db.prepare(`
+    const integration = await db.prepare(`
       SELECT id, platform, username, host
       FROM user_integrations
       WHERE id = ? AND user_id = ?
@@ -135,18 +135,18 @@ integrationsRouter.delete('/:id', (req: AuthenticatedRequest, res) => {
       return res.status(404).json({ error: 'Integration not found or not owned by user' });
     }
 
-    // 2. Perform deletion inside an atomic SQLite transaction
-    const purgeTransaction = db.transaction(() => {
+    // 2. Perform deletion inside an atomic database transaction
+    const purgedCount = await runInTransaction(async () => {
       // Delete integration record
-      db.prepare(`
+      await db.prepare(`
         DELETE FROM user_integrations
         WHERE id = ? AND user_id = ?
       `).run(id, userId);
 
-      let purgedCount = 0;
+      let purged = 0;
       if (!keepContributions) {
         // Find contribution IDs to remove related activity_events
-        const contribs = db.prepare(`
+        const contribs = await db.prepare(`
           SELECT id FROM contributions
           WHERE user_id = ? AND platform = ?
         `).all(userId, integration.platform) as any[];
@@ -155,23 +155,21 @@ integrationsRouter.delete('/:id', (req: AuthenticatedRequest, res) => {
           const contribIds = contribs.map((c: any) => c.id);
           const placeholders = contribIds.map(() => '?').join(',');
           
-          db.prepare(`
+          await db.prepare(`
             DELETE FROM activity_events
             WHERE user_id = ? AND contribution_id IN (${placeholders})
           `).run(userId, ...contribIds);
 
-          const result = db.prepare(`
+          const result = await db.prepare(`
             DELETE FROM contributions
             WHERE user_id = ? AND platform = ?
           `).run(userId, integration.platform);
-          purgedCount = result.changes;
+          purged = result.changes;
         }
       }
 
-      return purgedCount;
+      return purged;
     });
-
-    const purgedCount = purgeTransaction();
 
     return res.json({
       success: true,

@@ -43,7 +43,7 @@ function getEffectiveUserId(req: AuthenticatedRequest): string | null {
 }
 
 // GET /api/stats - High-level operational metrics
-apiRouter.get('/stats', (req: AuthenticatedRequest, res) => {
+apiRouter.get('/stats', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
@@ -57,13 +57,13 @@ apiRouter.get('/stats', (req: AuthenticatedRequest, res) => {
       });
     }
 
-    const total = (db.prepare('SELECT COUNT(*) as count FROM contributions WHERE user_id = ?').get(userId) as any)?.count || 0;
-    const actionNeeded = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND action_needed != 'none'").get(userId) as any)?.count || 0;
-    const awaitingMaintainer = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status IN ('open', 'opened', 'submitted', 'awaiting-reply') AND action_needed = 'none'").get(userId) as any)?.count || 0;
-    const merged = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'merged'").get(userId) as any)?.count || 0;
-    const closed = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'closed'").get(userId) as any)?.count || 0;
-    const unreadCount = (db.prepare('SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND unread = 1').get(userId) as any)?.count || 0;
-    const lastSync = getLastSyncTime(userId);
+    const total = (await db.prepare('SELECT COUNT(*) as count FROM contributions WHERE user_id = ?').get(userId) as any)?.count || 0;
+    const actionNeeded = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND action_needed != 'none'").get(userId) as any)?.count || 0;
+    const awaitingMaintainer = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status IN ('open', 'opened', 'submitted', 'awaiting-reply') AND action_needed = 'none'").get(userId) as any)?.count || 0;
+    const merged = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'merged'").get(userId) as any)?.count || 0;
+    const closed = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'closed'").get(userId) as any)?.count || 0;
+    const unreadCount = (await db.prepare('SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND unread = 1').get(userId) as any)?.count || 0;
+    const lastSync = await getLastSyncTime(userId);
 
     return res.json({
       total,
@@ -81,7 +81,7 @@ apiRouter.get('/stats', (req: AuthenticatedRequest, res) => {
 });
 
 // GET /api/analytics: Deep pipeline velocity, maintainer turnaround, and activity heatmaps
-apiRouter.get('/analytics', (req: AuthenticatedRequest, res) => {
+apiRouter.get('/analytics', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
@@ -108,17 +108,17 @@ apiRouter.get('/analytics', (req: AuthenticatedRequest, res) => {
     }
 
     // 1. Summary metrics
-    const total = (db.prepare('SELECT COUNT(*) as count FROM contributions WHERE user_id = ?').get(userId) as any)?.count || 0;
-    const merged = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'merged'").get(userId) as any)?.count || 0;
-    const closed = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'closed'").get(userId) as any)?.count || 0;
-    const actionNeeded = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND action_needed != 'none'").get(userId) as any)?.count || 0;
+    const total = (await db.prepare('SELECT COUNT(*) as count FROM contributions WHERE user_id = ?').get(userId) as any)?.count || 0;
+    const merged = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'merged'").get(userId) as any)?.count || 0;
+    const closed = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND status = 'closed'").get(userId) as any)?.count || 0;
+    const actionNeeded = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND action_needed != 'none'").get(userId) as any)?.count || 0;
     const open = Math.max(0, total - merged - closed);
     const acceptanceRate = (merged + closed > 0)
       ? Math.round((merged / (merged + closed)) * 100)
       : (total > 0 ? Math.round((merged / total) * 100) : 0);
 
     // 2. Velocity: Time to Merge
-    const mergedRows = db.prepare(`
+    const mergedRows = await db.prepare(`
       SELECT created_at, last_activity_at 
       FROM contributions 
       WHERE user_id = ? AND status = 'merged'
@@ -142,12 +142,12 @@ apiRouter.get('/analytics', (req: AuthenticatedRequest, res) => {
       : 0;
 
     // 3. Velocity: Time to First Review
-    const firstReviewEvents = db.prepare(`
+    const firstReviewEvents = await db.prepare(`
       SELECT c.created_at as pr_created, MIN(e.created_at) as first_review
       FROM contributions c
       JOIN activity_events e ON c.id = e.contribution_id AND c.user_id = e.user_id
       WHERE c.user_id = ? AND e.type IN ('review', 'comment')
-      GROUP BY c.id
+      GROUP BY c.user_id, c.id, c.created_at
     `).all(userId) as { pr_created: string; first_review: string }[];
 
     const firstReviewDurations: number[] = [];
@@ -164,26 +164,26 @@ apiRouter.get('/analytics', (req: AuthenticatedRequest, res) => {
       : 0;
 
     // 4. Platform breakdown
-    const ghCount = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND platform = 'github'").get(userId) as any)?.count || 0;
-    const glCount = (db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND platform = 'gitlab'").get(userId) as any)?.count || 0;
+    const ghCount = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND platform = 'github'").get(userId) as any)?.count || 0;
+    const glCount = (await db.prepare("SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND platform = 'gitlab'").get(userId) as any)?.count || 0;
 
     // 5. Scope breakdown
-    const integrations = db.prepare('SELECT username FROM user_integrations WHERE user_id = ?').all(userId) as { username: string }[];
+    const integrations = await db.prepare('SELECT username FROM user_integrations WHERE user_id = ?').all(userId) as { username: string }[];
     const usernames = integrations.map(i => i.username.toLowerCase()).filter(Boolean);
     let ownCount = 0;
     let externalCount = total;
     if (usernames.length > 0) {
       const conditions = usernames.map(() => 'LOWER(repo) LIKE ?').join(' OR ');
       const params = usernames.map(u => `${u}/%`);
-      ownCount = (db.prepare(`SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND (${conditions})`).get(userId, ...params) as any)?.count || 0;
+      ownCount = (await db.prepare(`SELECT COUNT(*) as count FROM contributions WHERE user_id = ? AND (${conditions})`).get(userId, ...params) as any)?.count || 0;
       externalCount = Math.max(0, total - ownCount);
     }
 
     // 6. Top repositories
-    const topRepositories = db.prepare(`
+    const topRepositories = await db.prepare(`
       SELECT repo, platform, COUNT(*) as total,
              SUM(CASE WHEN status = 'merged' THEN 1 ELSE 0 END) as merged,
-             SUM(CASE WHEN action_needed != 'none' THEN 1 ELSE 0 END) as actionNeeded
+             SUM(CASE WHEN action_needed != 'none' THEN 1 ELSE 0 END) as "actionNeeded"
       FROM contributions
       WHERE user_id = ?
       GROUP BY repo, platform
@@ -200,7 +200,7 @@ apiRouter.get('/analytics', (req: AuthenticatedRequest, res) => {
       daysMap.set(iso, 0);
     }
 
-    const prActivity = db.prepare(`
+    const prActivity = await db.prepare(`
       SELECT SUBSTR(created_at, 1, 10) as day, COUNT(*) as count
       FROM contributions
       WHERE user_id = ?
@@ -213,7 +213,7 @@ apiRouter.get('/analytics', (req: AuthenticatedRequest, res) => {
       }
     }
 
-    const eventActivity = db.prepare(`
+    const eventActivity = await db.prepare(`
       SELECT SUBSTR(created_at, 1, 10) as day, COUNT(*) as count
       FROM activity_events
       WHERE user_id = ?
@@ -262,37 +262,37 @@ apiRouter.get('/analytics', (req: AuthenticatedRequest, res) => {
 });
 
 // GET /api/repositories: Aggregated ecosystem view of tracked repositories
-apiRouter.get('/repositories', (req: AuthenticatedRequest, res) => {
+apiRouter.get('/repositories', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
       return res.json([]);
     }
 
-    const integrations = db.prepare('SELECT username FROM user_integrations WHERE user_id = ?').all(userId) as any[];
+    const integrations = await db.prepare('SELECT username FROM user_integrations WHERE user_id = ?').all(userId) as any[];
     const usernames = new Set(integrations.map(i => i.username.toLowerCase()).filter(Boolean));
 
-    const repos = db.prepare(`
+    const repos = await db.prepare(`
       SELECT 
         repo,
         platform,
-        COUNT(*) as totalContributions,
-        SUM(CASE WHEN status IN ('open', 'opened', 'submitted', 'awaiting-reply') THEN 1 ELSE 0 END) as openContributions,
-        SUM(CASE WHEN status = 'merged' THEN 1 ELSE 0 END) as mergedContributions,
-        SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) as closedContributions,
-        SUM(CASE WHEN action_needed != 'none' THEN 1 ELSE 0 END) as actionNeededCount,
-        MAX(last_activity_at) as lastActivityAt
+        COUNT(*) as "totalContributions",
+        SUM(CASE WHEN status IN ('open', 'opened', 'submitted', 'awaiting-reply') THEN 1 ELSE 0 END) as "openContributions",
+        SUM(CASE WHEN status = 'merged' THEN 1 ELSE 0 END) as "mergedContributions",
+        SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) as "closedContributions",
+        SUM(CASE WHEN action_needed != 'none' THEN 1 ELSE 0 END) as "actionNeededCount",
+        MAX(last_activity_at) as "lastActivityAt"
       FROM contributions
       WHERE user_id = ?
       GROUP BY repo, platform
-      ORDER BY totalContributions DESC
+      ORDER BY "totalContributions" DESC
     `).all(userId) as any[];
 
     if (!repos || repos.length === 0) {
       return res.json([]);
     }
 
-    const allContribs = db.prepare(`
+    const allContribs = await db.prepare(`
       SELECT id, repo, platform, created_at, status, action_needed
       FROM contributions
       WHERE user_id = ?
@@ -305,7 +305,7 @@ apiRouter.get('/repositories', (req: AuthenticatedRequest, res) => {
       contribsByRepo.get(key)!.push(c);
     }
 
-    const reviewEvents = db.prepare(`
+    const reviewEvents = await db.prepare(`
       SELECT e.contribution_id, e.actor, e.created_at, c.created_at as pr_created_at, c.repo, c.platform, c.author
       FROM activity_events e
       JOIN contributions c ON e.contribution_id = c.id AND e.user_id = c.user_id
@@ -421,7 +421,7 @@ apiRouter.get('/repositories', (req: AuthenticatedRequest, res) => {
 });
 
 // GET /api/contributions - Filtered & sorted query scoped to current user
-apiRouter.get('/contributions', (req: AuthenticatedRequest, res) => {
+apiRouter.get('/contributions', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
@@ -440,12 +440,21 @@ apiRouter.get('/contributions', (req: AuthenticatedRequest, res) => {
     const params: any[] = [userId];
 
     if (timeframe && timeframe !== 'all') {
+      const nowDate = new Date();
+      const todayStart = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate()));
       if (timeframe === 'yesterday') {
-        query += " AND (date(last_activity_at) = date('now', '-1 day') OR (julianday('now') - julianday(COALESCE(last_activity_at, created_at, 'now'))) BETWEEN 0.8 AND 2.0)";
+        const yesterdayStart = new Date(todayStart.getTime() - 24 * 60 * 60 * 1000).toISOString();
+        const rollingTwoDaysAgo = new Date(nowDate.getTime() - 48 * 60 * 60 * 1000).toISOString();
+        const todayStartIso = todayStart.toISOString();
+        query += ' AND ((last_activity_at >= ? AND last_activity_at < ?) OR (COALESCE(last_activity_at, created_at) >= ? AND COALESCE(last_activity_at, created_at) < ?))';
+        params.push(yesterdayStart, todayStartIso, rollingTwoDaysAgo, todayStartIso);
       } else if (timeframe === 'today') {
-        query += " AND date(last_activity_at) = date('now')";
+        query += ' AND last_activity_at >= ?';
+        params.push(todayStart.toISOString());
       } else if (timeframe === 'week') {
-        query += " AND (julianday('now') - julianday(COALESCE(last_activity_at, created_at, 'now'))) <= 7.0";
+        const weekAgo = new Date(nowDate.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        query += ' AND COALESCE(last_activity_at, created_at) >= ?';
+        params.push(weekAgo);
       }
     }
 
@@ -455,7 +464,7 @@ apiRouter.get('/contributions', (req: AuthenticatedRequest, res) => {
     }
 
     if (scope && scope !== 'all') {
-      const integrations = db.prepare('SELECT username FROM user_integrations WHERE user_id = ?').all(userId) as any[];
+      const integrations = await db.prepare('SELECT username FROM user_integrations WHERE user_id = ?').all(userId) as any[];
       const usernames = integrations.map(i => i.username.toLowerCase()).filter(Boolean);
       if (usernames.length > 0) {
         if (scope === 'own') {
@@ -476,7 +485,9 @@ apiRouter.get('/contributions', (req: AuthenticatedRequest, res) => {
       } else if (status === 'action-needed' || status === 'action_needed') {
         query += " AND action_needed != 'none'";
       } else if (status === 'stale') {
-        query += " AND status IN ('open', 'opened', 'submitted', 'in_review', 'awaiting-reply') AND (julianday('now') - julianday(COALESCE(last_activity_at, created_at, 'now'))) >= 30";
+        const staleCutoffIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+        query += " AND status IN ('open', 'opened', 'submitted', 'in_review', 'awaiting-reply') AND COALESCE(last_activity_at, created_at) <= ?";
+        params.push(staleCutoffIso);
       } else {
         query += ' AND status = ?';
         params.push(status);
@@ -493,7 +504,7 @@ apiRouter.get('/contributions', (req: AuthenticatedRequest, res) => {
     }
 
     if (search) {
-      query += ' AND (title LIKE ? OR repo LIKE ? OR id LIKE ?)';
+      query += ' AND (LOWER(title) LIKE LOWER(?) OR LOWER(repo) LIKE LOWER(?) OR LOWER(id) LIKE LOWER(?))';
       const term = `%${search}%`;
       params.push(term, term, term);
     }
@@ -507,7 +518,7 @@ apiRouter.get('/contributions', (req: AuthenticatedRequest, res) => {
       query += ' ORDER BY last_activity_at DESC';
     }
 
-    const items = db.prepare(query).all(...params);
+    const items = await db.prepare(query).all(...params);
     return res.json(items);
   } catch (err: any) {
     console.error('[API /contributions error]:', err);
@@ -516,26 +527,26 @@ apiRouter.get('/contributions', (req: AuthenticatedRequest, res) => {
 });
 
 // GET /api/contributions/:id - Single item with event timeline & mark read
-apiRouter.get('/contributions/:id', (req: AuthenticatedRequest, res) => {
+apiRouter.get('/contributions/:id', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
       return res.status(401).json({ error: 'Authentication required. Please sign in.' });
     }
     const { id } = req.params;
-    const item = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as any;
+    const item = await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as any;
     if (!item) {
       return res.status(404).json({ error: 'Contribution not found' });
     }
 
     // Mark as read locally
     const now = new Date().toISOString();
-    db.prepare('UPDATE contributions SET unread = 0, last_viewed_at = ? WHERE user_id = ? AND id = ?').run(now, userId, id);
+    await db.prepare('UPDATE contributions SET unread = 0, last_viewed_at = ? WHERE user_id = ? AND id = ?').run(now, userId, id);
     item.unread = 0;
     item.last_viewed_at = now;
 
     // Fetch events
-    const events = db.prepare('SELECT * FROM activity_events WHERE user_id = ? AND contribution_id = ? ORDER BY created_at ASC').all(userId, id);
+    const events = await db.prepare('SELECT * FROM activity_events WHERE user_id = ? AND contribution_id = ? ORDER BY created_at ASC').all(userId, id);
 
     return res.json({ item, events });
   } catch (err: any) {
@@ -545,7 +556,7 @@ apiRouter.get('/contributions/:id', (req: AuthenticatedRequest, res) => {
 });
 
 // PATCH /api/contributions/:id/notes - Add or update triage notes
-apiRouter.patch('/contributions/:id/notes', (req: AuthenticatedRequest, res) => {
+apiRouter.patch('/contributions/:id/notes', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
@@ -554,19 +565,19 @@ apiRouter.patch('/contributions/:id/notes', (req: AuthenticatedRequest, res) => 
     const { id } = req.params;
     const { notes, action_needed } = req.body;
 
-    const item = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id);
+    const item = await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id);
     if (!item) {
       return res.status(404).json({ error: 'Contribution not found' });
     }
 
-    db.prepare(`
+    await db.prepare(`
       UPDATE contributions 
       SET notes = COALESCE(?, notes),
           action_needed = COALESCE(?, action_needed)
       WHERE user_id = ? AND id = ?
     `).run(notes !== undefined ? notes : null, action_needed !== undefined ? action_needed : null, userId, id);
 
-    const updated = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id);
+    const updated = await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id);
     return res.json({ item: updated });
   } catch (err: any) {
     console.error('[API /contributions/:id/notes error]:', err);
@@ -605,7 +616,7 @@ const IngestSchema = z.object({
   notes: z.string().optional()
 });
 
-apiRouter.post('/ingest', actionLimiter, (req: AuthenticatedRequest, res) => {
+apiRouter.post('/ingest', actionLimiter, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
@@ -615,15 +626,15 @@ apiRouter.post('/ingest', actionLimiter, (req: AuthenticatedRequest, res) => {
     const id = data.platform === 'github' ? `gh:${data.repo}#${data.number}` : `gl:${data.repo}!${data.number}`;
     const now = new Date().toISOString();
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, difficulty, bounty_amount, created_at, last_activity_at,
         last_synced_at, unread, notes
       ) VALUES (
-        @user_id, @id, @platform, @repo, @number, @title, @type, @url, @author, @status,
-        @action_needed, @difficulty, @bounty_amount, @created_at, @last_activity_at,
-        @last_synced_at, 1, @notes
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, 1, ?
       )
       ON CONFLICT(user_id, id) DO UPDATE SET
         title = excluded.title,
@@ -632,16 +643,25 @@ apiRouter.post('/ingest', actionLimiter, (req: AuthenticatedRequest, res) => {
         bounty_amount = COALESCE(excluded.bounty_amount, contributions.bounty_amount),
         notes = COALESCE(excluded.notes, contributions.notes),
         unread = 1
-    `).run({
-      user_id: userId,
+    `).run(
+      userId,
       id,
-      ...data,
-      bounty_amount: data.bounty_amount || null,
-      notes: data.notes || null,
-      created_at: now,
-      last_activity_at: now,
-      last_synced_at: now
-    });
+      data.platform,
+      data.repo,
+      data.number,
+      data.title,
+      data.type,
+      data.url,
+      data.author,
+      data.status,
+      data.action_needed,
+      data.difficulty,
+      data.bounty_amount || null,
+      now,
+      now,
+      now,
+      data.notes || null
+    );
 
     res.status(201).json({ success: true, id });
   } catch (err: any) {
@@ -696,7 +716,7 @@ apiRouter.post('/track-url', actionLimiter, async (req: AuthenticatedRequest, re
       const number = parseInt(rawNumber, 10);
       const type: 'pr' | 'issue' = rawType.toLowerCase() === 'pull' ? 'pr' : 'issue';
 
-      const creds = getDecryptedUserIntegration(userId, 'github');
+      const creds = await getDecryptedUserIntegration(userId, 'github');
       if (!creds) {
         return res.status(400).json({
           error: 'Connect your GitHub account with a Personal Access Token in Linked Accounts first before tracking URLs.'
@@ -714,7 +734,7 @@ apiRouter.post('/track-url', actionLimiter, async (req: AuthenticatedRequest, re
       const glType: 'merge_requests' | 'issues' =
         rawType.toLowerCase() === 'merge_requests' ? 'merge_requests' : 'issues';
 
-      const creds = getDecryptedUserIntegration(userId, 'gitlab', safeHost);
+      const creds = await getDecryptedUserIntegration(userId, 'gitlab', safeHost);
       if (!creds) {
         return res.status(400).json({
           error: `Connect a GitLab account for ${safeHost} with a Personal Access Token first before tracking URLs from that host.`

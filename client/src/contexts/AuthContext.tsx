@@ -9,8 +9,9 @@ interface AuthContextType {
   integrations: UserIntegration[];
   isIntegrationsLoading: boolean;
   login: (usernameOrEmail: string, password: string) => Promise<void>;
-  register: (username: string, email: string, password: string) => Promise<void>;
+  register: (username: string, email: string, password: string) => Promise<{ recoveryCodes?: string[] }>;
   logout: () => Promise<void>;
+  clearSession: () => void;
   refreshUser: () => Promise<void>;
   refreshIntegrations: () => Promise<void>;
   saveIntegration: (data: {
@@ -131,16 +132,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     window.dispatchEvent(new CustomEvent('oss:auth:login', { detail: { user: res.data.user } }));
     await refreshIntegrations();
+    return { recoveryCodes: Array.isArray(res.data?.recoveryCodes) ? res.data.recoveryCodes : undefined };
   };
+
+  const clearSession = useCallback(() => {
+    localStorage.removeItem('oss_user_cached');
+    setUser(null);
+    setIntegrations([]);
+    window.dispatchEvent(new CustomEvent('oss:auth:logout'));
+  }, []);
 
   const logout = async () => {
     try {
       await axios.post('/api/auth/logout');
     } catch {}
-    localStorage.removeItem('oss_user_cached');
-    setUser(null);
-    setIntegrations([]);
-    window.dispatchEvent(new CustomEvent('oss:auth:logout'));
+    clearSession();
   };
 
   const saveIntegration = async (data: {
@@ -177,6 +183,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         register,
         logout,
+        clearSession,
         refreshUser,
         refreshIntegrations,
         saveIntegration,

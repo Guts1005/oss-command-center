@@ -9,7 +9,7 @@ import assert from 'assert';
 async function runSettingsExportTests() {
   console.log('=== Running Settings & Data Export Integration Tests ===');
 
-  initDatabase();
+  await initDatabase();
 
   const app = express();
   app.use(express.json());

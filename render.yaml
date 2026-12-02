@@ -15,3 +15,9 @@ services:
         generateValue: true
       - key: DB_PATH
         value: ./contributions.db
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false

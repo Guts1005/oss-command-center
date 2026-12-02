@@ -50,7 +50,7 @@ export async function dispatchNotification(
   };
 
   try {
-    const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const settings = await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
     if (!settings) return result;
 
     let subscribedEvents: string[] = ['action_needed', 'review', 'merged'];

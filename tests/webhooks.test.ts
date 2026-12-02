@@ -9,7 +9,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { apiRouter } from '../server/routes/index.js';
 
-initDatabase();
+await initDatabase();
 
 const app = express();
 app.use(express.json());
@@ -62,12 +62,12 @@ async function run() {
     const nowIso = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 3600000).toISOString();
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(userAId, `${userAId}@example.com`, passHash, 'Webhook Tester', nowIso, nowIso);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO sessions (id, user_id, expires_at, created_at)
       VALUES (?, ?, ?, ?)
     `).run(tokenA, userAId, expiresAt, nowIso);
@@ -136,11 +136,11 @@ async function run() {
     // Test 5: Multi-tenant isolation: User B has independent settings
     const userBId = 'webhook_user_b_' + Date.now();
     const tokenB = generateSessionToken();
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(userBId, `${userBId}@example.com`, passHash, 'User B', nowIso, nowIso);
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO sessions (id, user_id, expires_at, created_at)
       VALUES (?, ?, ?, ?)
     `).run(tokenB, userBId, expiresAt, nowIso);

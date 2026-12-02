@@ -23,9 +23,9 @@ function getRawBody(req: Request): Buffer {
 /**
  * Resolves the webhook secret for a user or system fallback.
  */
-function resolveWebhookSecret(userId?: string): string | null {
+async function resolveWebhookSecret(userId?: string): Promise<string | null> {
   if (userId) {
-    const settings = getCachedStatement('SELECT webhook_secret FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const settings = await getCachedStatement('SELECT webhook_secret FROM user_settings WHERE user_id = ?').get(userId) as any;
     if (settings?.webhook_secret) return settings.webhook_secret;
   }
   return process.env.GITHUB_WEBHOOK_SECRET || process.env.WEBHOOK_SECRET || null;
@@ -34,9 +34,9 @@ function resolveWebhookSecret(userId?: string): string | null {
 /**
  * Resolves the GitLab secret token for a user or system fallback.
  */
-function resolveGitLabToken(userId?: string): string | null {
+async function resolveGitLabToken(userId?: string): Promise<string | null> {
   if (userId) {
-    const settings = getCachedStatement('SELECT webhook_secret FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const settings = await getCachedStatement('SELECT webhook_secret FROM user_settings WHERE user_id = ?').get(userId) as any;
     if (settings?.webhook_secret) return settings.webhook_secret;
   }
   return process.env.GITLAB_WEBHOOK_SECRET || process.env.WEBHOOK_SECRET || null;
@@ -55,7 +55,7 @@ async function handleGitHubWebhook(req: Request, res: Response, targetUserId?: s
   }
 
   // 1. Signature Verification
-  const secret = resolveWebhookSecret(targetUserId);
+  const secret = await resolveWebhookSecret(targetUserId);
   if (secret) {
     if (!signature) {
       return res.status(401).json({ error: 'Missing X-Hub-Signature-256 header' });
@@ -105,7 +105,7 @@ async function handleGitHubWebhook(req: Request, res: Response, targetUserId?: s
       params.push(targetUserId);
     }
 
-    const existingItems = db.prepare(query).all(...params) as ContributionRecord[];
+    const existingItems = await db.prepare(query).all(...params) as ContributionRecord[];
 
     let status = 'open';
     let actionNeeded: 'none' | 'reply' | 'push-changes' = 'none';
@@ -126,14 +126,14 @@ async function handleGitHubWebhook(req: Request, res: Response, targetUserId?: s
 
     if (existingItems.length > 0) {
       for (const item of existingItems) {
-        db.prepare(`
+        await db.prepare(`
           UPDATE contributions
           SET title = ?, status = ?, action_needed = ?, last_activity_at = ?, unread = 1
           WHERE user_id = ? AND id = ?
         `).run(title, status, actionNeeded, now, item.user_id, item.id);
 
         // Record activity event
-        db.prepare(`
+        await db.prepare(`
           INSERT INTO activity_events (id, user_id, contribution_id, actor, actor_avatar, type, body_excerpt, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
@@ -176,7 +176,7 @@ async function handleGitHubWebhook(req: Request, res: Response, targetUserId?: s
     } else if (targetUserId) {
       // Auto-ingest new PR if directed to a specific tenant
       const contribId = `gh:${repo}#${prNumber}`;
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO contributions (
           user_id, id, platform, repo, number, title, type, url, author, status,
           action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -238,15 +238,15 @@ async function handleGitHubWebhook(req: Request, res: Response, targetUserId?: s
       params.push(targetUserId);
     }
 
-    const items = db.prepare(query).all(...params) as ContributionRecord[];
+    const items = await db.prepare(query).all(...params) as ContributionRecord[];
     for (const item of items) {
-      db.prepare(`
+      await db.prepare(`
         UPDATE contributions
         SET action_needed = ?, last_activity_at = ?, unread = 1
         WHERE user_id = ? AND id = ?
       `).run(actionNeeded, now, item.user_id, item.id);
 
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO activity_events (id, user_id, contribution_id, actor, actor_avatar, type, review_state, body_excerpt, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
@@ -305,19 +305,19 @@ async function handleGitHubWebhook(req: Request, res: Response, targetUserId?: s
       params.push(targetUserId);
     }
 
-    const items = db.prepare(query).all(...params) as ContributionRecord[];
+    const items = await db.prepare(query).all(...params) as ContributionRecord[];
     for (const item of items) {
       // If someone else commented on the user's PR, mark as reply needed
       const isAuthorComment = commenter && commenter.toLowerCase() === item.author.toLowerCase();
       const nextAction = isAuthorComment ? item.action_needed : 'reply';
 
-      db.prepare(`
+      await db.prepare(`
         UPDATE contributions
         SET action_needed = ?, last_activity_at = ?, unread = 1
         WHERE user_id = ? AND id = ?
       `).run(nextAction, now, item.user_id, item.id);
 
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO activity_events (id, user_id, contribution_id, actor, actor_avatar, type, body_excerpt, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
@@ -374,7 +374,7 @@ async function handleGitLabWebhook(req: Request, res: Response, targetUserId?: s
   }
 
   // Token Verification
-  const expectedToken = resolveGitLabToken(targetUserId);
+  const expectedToken = await resolveGitLabToken(targetUserId);
   if (expectedToken) {
     if (!token || token !== expectedToken) {
       return res.status(401).json({ error: 'Invalid X-Gitlab-Token' });
@@ -412,15 +412,15 @@ async function handleGitLabWebhook(req: Request, res: Response, targetUserId?: s
       params.push(targetUserId);
     }
 
-    const items = db.prepare(query).all(...params) as ContributionRecord[];
+    const items = await db.prepare(query).all(...params) as ContributionRecord[];
     for (const item of items) {
-      db.prepare(`
+      await db.prepare(`
         UPDATE contributions
         SET status = ?, last_activity_at = ?, unread = 1
         WHERE user_id = ? AND id = ?
       `).run(status, now, item.user_id, item.id);
 
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO activity_events (id, user_id, contribution_id, actor, actor_avatar, type, body_excerpt, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(

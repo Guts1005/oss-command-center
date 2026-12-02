@@ -151,13 +151,13 @@ export function decryptIntegrationToken(
 /**
  * Fetches and decrypts the authenticated user's platform integration credentials (scoped by host when provided).
  */
-export function getDecryptedUserIntegration(
+export async function getDecryptedUserIntegration(
   userId: string,
   platform: 'github' | 'gitlab',
   host?: string
-): { token: string; username: string; host: string } | null {
+): Promise<{ token: string; username: string; host: string } | null> {
   const integration = (host
-    ? db
+    ? await db
         .prepare(
           `
           SELECT * FROM user_integrations
@@ -165,7 +165,7 @@ export function getDecryptedUserIntegration(
         `
         )
         .get(userId, platform, host)
-    : db
+    : await db
         .prepare(
           `
           SELECT * FROM user_integrations

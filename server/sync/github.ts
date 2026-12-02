@@ -105,20 +105,20 @@ export async function hydrateGitHubContribution(opts: HydrateGitHubOptions): Pro
   const itemUpdatedAt = item.updated_at || item.merged_at || item.created_at || now;
   const itemCreatedAt = item.created_at || now;
 
-  const existing = db
+  const existing = await db
     .prepare('SELECT last_activity_at, last_synced_at, status, unread, notes FROM contributions WHERE user_id = ? AND id = ?')
     .get(userId, id) as any;
 
   // Skip fetching comments/reviews for unchanged closed/merged contributions when events already exist
   if (skipUnchangedFetch && existing && (status === 'merged' || status === 'closed') && existing.status === status) {
-    const eventRow = db
+    const eventRow = await db
       .prepare('SELECT COUNT(*) as cnt FROM activity_events WHERE user_id = ? AND contribution_id = ?')
       .get(userId, id) as any;
     const syncedTime = existing.last_synced_at ? new Date(existing.last_synced_at).getTime() : 0;
     const updatedTime = new Date(itemUpdatedAt).getTime();
     if ((eventRow?.cnt || 0) > 1 && syncedTime >= updatedTime) {
-      db.prepare('UPDATE contributions SET last_synced_at = ? WHERE user_id = ? AND id = ?').run(now, userId, id);
-      return db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as ContributionRecord;
+      await db.prepare('UPDATE contributions SET last_synced_at = ? WHERE user_id = ? AND id = ?').run(now, userId, id);
+      return await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as ContributionRecord;
     }
   }
 
@@ -250,15 +250,15 @@ export async function hydrateGitHubContribution(opts: HydrateGitHubOptions): Pro
     unread = existing.last_activity_at === lastActivityAt ? existing.unread : 1;
   }
 
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO contributions (
       user_id, id, platform, repo, number, title, type, url, author, status,
       action_needed, difficulty, bounty_amount, created_at, last_activity_at,
       last_synced_at, unread, notes
     ) VALUES (
-      @user_id, @id, 'github', @repo, @number, @title, @type, @url, @author, @status,
-      @action_needed, 'medium', @bounty_amount, @created_at, @last_activity_at,
-      @last_synced_at, @unread, @notes
+      ?, ?, 'github', ?, ?, ?, ?, ?, ?, ?,
+      ?, 'medium', ?, ?, ?,
+      ?, ?, ?
     )
     ON CONFLICT(user_id, id) DO UPDATE SET
       title = excluded.title,
@@ -269,105 +269,110 @@ export async function hydrateGitHubContribution(opts: HydrateGitHubOptions): Pro
       last_synced_at = excluded.last_synced_at,
       bounty_amount = COALESCE(excluded.bounty_amount, contributions.bounty_amount),
       unread = excluded.unread
-  `).run({
-    user_id: userId,
+  `).run(
+    userId,
     id,
     repo,
     number,
-    title: item.title || `${repo}#${number}`,
-    type: isPR ? 'pr' : 'issue',
-    url: item.html_url || `https://github.com/${repo}/${isPR ? 'pull' : 'issues'}/${number}`,
+    item.title || `${repo}#${number}`,
+    isPR ? 'pr' : 'issue',
+    item.html_url || `https://github.com/${repo}/${isPR ? 'pull' : 'issues'}/${number}`,
     author,
     status,
     action_needed,
     bounty_amount,
-    created_at: itemCreatedAt,
-    last_activity_at: lastActivityAt,
-    last_synced_at: now,
+    itemCreatedAt,
+    lastActivityAt,
+    now,
     unread,
-    notes: existing?.notes ?? null,
-  });
+    existing?.notes ?? null
+  );
 
   const insertEvent = db.prepare(`
-    INSERT OR REPLACE INTO activity_events (
+    INSERT INTO activity_events (
       id, user_id, contribution_id, actor, actor_avatar, type, review_state, body_excerpt, created_at
-    ) VALUES (
-      @id, @user_id, @contribution_id, @actor, @actor_avatar, @type, @review_state, @body_excerpt, @created_at
-    )
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      actor = excluded.actor,
+      actor_avatar = excluded.actor_avatar,
+      type = excluded.type,
+      review_state = excluded.review_state,
+      body_excerpt = excluded.body_excerpt,
+      created_at = excluded.created_at
   `);
 
-  insertEvent.run({
-    id: `${userId}:${id}:init`,
-    user_id: userId,
-    contribution_id: id,
-    actor: author,
-    actor_avatar: item.user?.avatar_url || null,
-    type: isPR ? 'commit' : 'comment',
-    review_state: null,
-    body_excerpt: item.body ? String(item.body).slice(0, 500) : `Opened ${isPR ? 'pull request' : 'issue'}`,
-    created_at: itemCreatedAt,
-  });
+  await insertEvent.run(
+    `${userId}:${id}:init`,
+    userId,
+    id,
+    author,
+    item.user?.avatar_url || null,
+    isPR ? 'commit' : 'comment',
+    null,
+    item.body ? String(item.body).slice(0, 500) : `Opened ${isPR ? 'pull request' : 'issue'}`,
+    itemCreatedAt
+  );
 
   for (const c of comments) {
-    insertEvent.run({
-      id: `${userId}:${id}:comment:${c.id}`,
-      user_id: userId,
-      contribution_id: id,
-      actor: c.user?.login || 'unknown',
-      actor_avatar: c.user?.avatar_url || null,
-      type: 'comment',
-      review_state: null,
-      body_excerpt: c.body ? String(c.body).slice(0, 500) : 'Comment posted',
-      created_at: c.created_at,
-    });
+    await insertEvent.run(
+      `${userId}:${id}:comment:${c.id}`,
+      userId,
+      id,
+      c.user?.login || 'unknown',
+      c.user?.avatar_url || null,
+      'comment',
+      null,
+      c.body ? String(c.body).slice(0, 500) : 'Comment posted',
+      c.created_at
+    );
   }
 
   for (const r of reviews) {
-    insertEvent.run({
-      id: `${userId}:${id}:review:${r.id}`,
-      user_id: userId,
-      contribution_id: id,
-      actor: r.user?.login || 'unknown',
-      actor_avatar: r.user?.avatar_url || null,
-      type: 'review',
-      review_state: r.state,
-      body_excerpt: r.body ? String(r.body).slice(0, 500) : `Review submitted (${r.state})`,
-      created_at: r.submitted_at || itemCreatedAt,
-    });
+    await insertEvent.run(
+      `${userId}:${id}:review:${r.id}`,
+      userId,
+      id,
+      r.user?.login || 'unknown',
+      r.user?.avatar_url || null,
+      'review',
+      r.state,
+      r.body ? String(r.body).slice(0, 500) : `Review submitted (${r.state})`,
+      r.submitted_at || itemCreatedAt
+    );
   }
 
   for (const rc of reviewComments) {
-    insertEvent.run({
-      id: `${userId}:${id}:revcomm:${rc.id}`,
-      user_id: userId,
-      contribution_id: id,
-      actor: rc.user?.login || 'unknown',
-      actor_avatar: rc.user?.avatar_url || null,
-      type: 'comment',
-      review_state: null,
-      body_excerpt: rc.body ? String(rc.body).slice(0, 500) : 'Code review comment',
-      created_at: rc.created_at,
-    });
+    await insertEvent.run(
+      `${userId}:${id}:revcomm:${rc.id}`,
+      userId,
+      id,
+      rc.user?.login || 'unknown',
+      rc.user?.avatar_url || null,
+      'comment',
+      null,
+      rc.body ? String(rc.body).slice(0, 500) : 'Code review comment',
+      rc.created_at
+    );
   }
 
   if (status === 'merged' && mergedAt) {
     const mergedBy = item.merged_by?.login || author;
-    insertEvent.run({
-      id: `${userId}:${id}:merged`,
-      user_id: userId,
-      contribution_id: id,
-      actor: mergedBy,
-      actor_avatar: item.merged_by?.avatar_url || null,
-      type: 'status-change',
-      review_state: 'APPROVED',
-      body_excerpt: item.merged_by?.login
+    await insertEvent.run(
+      `${userId}:${id}:merged`,
+      userId,
+      id,
+      mergedBy,
+      item.merged_by?.avatar_url || null,
+      'status-change',
+      'APPROVED',
+      item.merged_by?.login
         ? `Pull request merged by @${item.merged_by.login}`
         : 'Pull request merged upstream',
-      created_at: mergedAt,
-    });
+      mergedAt
+    );
   }
 
-  return db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as ContributionRecord;
+  return await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as ContributionRecord;
 }
 
 /**

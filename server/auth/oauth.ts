@@ -21,35 +21,62 @@ export function isGitLabOAuthConfigured(): boolean {
 
 export function getAppBaseUrl(req?: any): string {
   if (process.env.APP_URL) {
-    return process.env.APP_URL.replace(/\/+$/, '');
+    try {
+      const parsed = new URL(process.env.APP_URL);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore malformed APP_URL and fall back
+    }
   }
+
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   if (req) {
-    const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-    const host = req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3100';
-    return `${protocol}://${host}`;
+    const trustProxy = Boolean(req.app?.get?.('trust proxy'));
+    const rawProto = trustProxy
+      ? String(req.headers?.['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim().toLowerCase()
+      : String(req.protocol || 'http').toLowerCase();
+    const protocol = rawProto === 'https' ? 'https' : 'http';
+
+    const rawHost = trustProxy
+      ? String(req.headers?.['x-forwarded-host'] || req.get?.('host') || '').split(',')[0].trim()
+      : String(req.get?.('host') || '').trim();
+
+    if (/^[a-zA-Z0-9.:-]+$/.test(rawHost) && !rawHost.includes('..')) {
+      const candidateOrigin = `${protocol}://${rawHost}`;
+      if (allowedOrigins.length === 0 || allowedOrigins.includes(candidateOrigin)) {
+        return candidateOrigin;
+      }
+    }
   }
-  return 'http://localhost:3100';
+
+  return allowedOrigins[0] || 'http://localhost:3100';
 }
 
 /**
  * Prunes expired OAuth state tokens from the database.
  */
-export function pruneExpiredOAuthStates(): void {
+export async function pruneExpiredOAuthStates(): Promise<void> {
   const now = new Date().toISOString();
-  db.prepare('DELETE FROM oauth_states WHERE expires_at < ?').run(now);
+  await db.prepare('DELETE FROM oauth_states WHERE expires_at < ?').run(now);
 }
 
 /**
  * Creates a cryptographically secure random state token with 10-minute expiry.
  */
-export function createOAuthState(provider: 'github' | 'gitlab', redirectUrl?: string): string {
-  pruneExpiredOAuthStates();
+export async function createOAuthState(provider: 'github' | 'gitlab', redirectUrl?: string): Promise<string> {
+  await pruneExpiredOAuthStates();
 
   const state = crypto.randomBytes(32).toString('hex');
   const now = new Date();
   const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
 
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO oauth_states (state, provider, redirect_url, created_at, expires_at)
     VALUES (?, ?, ?, ?, ?)
   `).run(state, provider, redirectUrl || null, now.toISOString(), expiresAt);
@@ -60,13 +87,16 @@ export function createOAuthState(provider: 'github' | 'gitlab', redirectUrl?: st
 /**
  * Validates and atomically consumes a one-time OAuth state token.
  */
-export function validateAndConsumeOAuthState(state: string, provider: 'github' | 'gitlab'): { valid: boolean; redirectUrl?: string } {
+export async function validateAndConsumeOAuthState(
+  state: string,
+  provider: 'github' | 'gitlab'
+): Promise<{ valid: boolean; redirectUrl?: string }> {
   if (!state || typeof state !== 'string') {
     return { valid: false };
   }
 
   const now = new Date().toISOString();
-  const row = db.prepare(`
+  const row = await db.prepare(`
     SELECT state, redirect_url
     FROM oauth_states
     WHERE state = ? AND provider = ? AND expires_at >= ?
@@ -77,7 +107,7 @@ export function validateAndConsumeOAuthState(state: string, provider: 'github' |
   }
 
   // Atomically delete consumed state
-  db.prepare('DELETE FROM oauth_states WHERE state = ?').run(state);
+  await db.prepare('DELETE FROM oauth_states WHERE state = ?').run(state);
 
   return {
     valid: true,
@@ -273,12 +303,12 @@ export async function findOrCreateOAuthUser(
 
   // Case 1: Active authenticated session linking a provider
   if (existingUserId) {
-    user = db.prepare('SELECT id, email, display_name, avatar_url, github_id, gitlab_id FROM users WHERE id = ?').get(existingUserId);
+    user = await db.prepare('SELECT id, email, display_name, avatar_url, github_id, gitlab_id FROM users WHERE id = ?').get(existingUserId);
     if (user) {
       if (provider === 'github' && !user.github_id) {
-        db.prepare('UPDATE users SET github_id = ?, updated_at = ? WHERE id = ?').run(profile.id, now, user.id);
+        await db.prepare('UPDATE users SET github_id = ?, updated_at = ? WHERE id = ?').run(profile.id, now, user.id);
       } else if (provider === 'gitlab' && !user.gitlab_id) {
-        db.prepare('UPDATE users SET gitlab_id = ?, updated_at = ? WHERE id = ?').run(profile.id, now, user.id);
+        await db.prepare('UPDATE users SET gitlab_id = ?, updated_at = ? WHERE id = ?').run(profile.id, now, user.id);
       }
     }
   }
@@ -286,18 +316,18 @@ export async function findOrCreateOAuthUser(
   // Case 2: Query by provider ID
   if (!user) {
     const colName = provider === 'github' ? 'github_id' : 'gitlab_id';
-    user = db.prepare(`SELECT id, email, display_name, avatar_url, github_id, gitlab_id FROM users WHERE ${colName} = ?`).get(profile.id);
+    user = await db.prepare(`SELECT id, email, display_name, avatar_url, github_id, gitlab_id FROM users WHERE ${colName} = ?`).get(profile.id);
   }
 
   // Case 3: Match by verified primary email
   if (!user && profile.email) {
-    user = db.prepare('SELECT id, email, display_name, avatar_url, github_id, gitlab_id FROM users WHERE LOWER(email) = ?').get(profile.email.toLowerCase());
+    user = await db.prepare('SELECT id, email, display_name, avatar_url, github_id, gitlab_id FROM users WHERE LOWER(email) = ?').get(profile.email.toLowerCase());
     if (user) {
       // Link provider ID to existing matched email user
       if (provider === 'github') {
-        db.prepare('UPDATE users SET github_id = ?, updated_at = ? WHERE id = ?').run(profile.id, now, user.id);
+        await db.prepare('UPDATE users SET github_id = ?, updated_at = ? WHERE id = ?').run(profile.id, now, user.id);
       } else {
-        db.prepare('UPDATE users SET gitlab_id = ?, updated_at = ? WHERE id = ?').run(profile.id, now, user.id);
+        await db.prepare('UPDATE users SET gitlab_id = ?, updated_at = ? WHERE id = ?').run(profile.id, now, user.id);
       }
     }
   }
@@ -314,13 +344,13 @@ export async function findOrCreateOAuthUser(
     const githubId = provider === 'github' ? profile.id : null;
     const gitlabId = provider === 'gitlab' ? profile.id : null;
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, avatar_url, github_id, gitlab_id, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(userId, profile.email, passwordHash, displayName, profile.avatarUrl || null, githubId, gitlabId, now, now);
 
     // Initialize default user_settings
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO user_settings (user_id, audio_chime_enabled, sync_cadence_minutes, webhook_events, background_sync_enabled, created_at, updated_at)
       VALUES (?, 1, 30, '["action_needed","review","merged"]', 1, ?, ?)
     `).run(userId, now, now);
@@ -340,7 +370,7 @@ export async function findOrCreateOAuthUser(
     const encrypted = encryptSecret(accessToken);
     const host = provider === 'gitlab' ? 'https://gitlab.com' : 'https://github.com';
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO user_integrations (
         id, user_id, platform, username, host, encrypted_token, token_iv, token_auth_tag, sync_status, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?)

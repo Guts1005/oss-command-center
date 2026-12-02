@@ -1,4 +1,4 @@
-import { db, ContributionRecord } from '../db.js';
+import { db, initDatabase, ContributionRecord } from '../db.js';
 import { syncUser } from './multi_engine.js';
 import { sseManager } from '../sse.js';
 import { dispatchNotification } from '../notifications/dispatcher.js';
@@ -71,8 +71,10 @@ export async function executeBackgroundSyncPass(): Promise<{ usersProcessed: num
   let changesDetected = 0;
 
   try {
+    await initDatabase();
+
     // Find users with active integrations who have background sync enabled
-    const eligibleUsers = db.prepare(`
+    const eligibleUsers = await db.prepare(`
       SELECT DISTINCT ui.user_id
       FROM user_integrations ui
       LEFT JOIN user_settings us ON us.user_id = ui.user_id
@@ -83,7 +85,7 @@ export async function executeBackgroundSyncPass(): Promise<{ usersProcessed: num
       usersProcessed++;
 
       // 1. Capture snapshot of contributions before sync
-      const beforeRows = db.prepare(`
+      const beforeRows = await db.prepare(`
         SELECT id, repo, number, title, status, action_needed, url, platform
         FROM contributions
         WHERE user_id = ?
@@ -106,7 +108,7 @@ export async function executeBackgroundSyncPass(): Promise<{ usersProcessed: num
       }
 
       // 3. Inspect contributions after sync to detect diffs
-      const afterRows = db.prepare(`
+      const afterRows = await db.prepare(`
         SELECT id, repo, number, title, status, action_needed, url, platform, author
         FROM contributions
         WHERE user_id = ?
@@ -178,7 +180,7 @@ export async function executeBackgroundSyncPass(): Promise<{ usersProcessed: num
 
     // 4. Check if Email Digest is due for any active user with email_digest_enabled = 1
     try {
-      const digestUsers = db.prepare(`
+      const digestUsers = await db.prepare(`
         SELECT us.user_id, us.email_digest_cadence, us.email_digest_address, us.last_email_digest_at, u.email
         FROM user_settings us
         JOIN users u ON u.id = us.user_id
@@ -195,7 +197,7 @@ export async function executeBackgroundSyncPass(): Promise<{ usersProcessed: num
           if (isDue) {
             const targetEmail = digestSettings.email_digest_address || digestSettings.email;
             if (targetEmail) {
-              const summary = compileUserDigest(digestSettings.user_id, cadence);
+              const summary = await compileUserDigest(digestSettings.user_id, cadence);
               const dashboardUrl = process.env.APP_URL || 'http://localhost:3100';
               const html = renderDigestHtml(summary, dashboardUrl);
               const text = renderDigestText(summary, dashboardUrl);
@@ -211,7 +213,7 @@ export async function executeBackgroundSyncPass(): Promise<{ usersProcessed: num
 
               if (emailRes.success) {
                 const nowIso = new Date().toISOString();
-                db.prepare('UPDATE user_settings SET last_email_digest_at = ? WHERE user_id = ?').run(nowIso, digestSettings.user_id);
+                await db.prepare('UPDATE user_settings SET last_email_digest_at = ? WHERE user_id = ?').run(nowIso, digestSettings.user_id);
                 console.log(`[Email Digest] Successfully delivered ${cadence} digest to ${targetEmail}`);
               } else {
                 console.warn(`[Email Digest] Delivery failed for user ${digestSettings.user_id}: ${emailRes.error}`);
@@ -227,8 +229,9 @@ export async function executeBackgroundSyncPass(): Promise<{ usersProcessed: num
     }
 
     // Record telemetry in database
-    db.prepare(`
-      INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('last_background_sync_at', ?), ('last_synced_at', ?)
+    await db.prepare(`
+      INSERT INTO sync_meta (key, value) VALUES ('last_background_sync_at', ?), ('last_synced_at', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(lastRunAt, lastRunAt);
   } catch (err: any) {
     console.error('[Background Sync Worker] Fatal cycle error:', err);

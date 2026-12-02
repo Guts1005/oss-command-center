@@ -19,14 +19,14 @@ const noteSchema = z.object({
 });
 
 // GET /api/notes - Retrieve developer notes
-notesRouter.get('/', (req: AuthenticatedRequest, res) => {
+notesRouter.get('/', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
       return res.json([]);
     }
 
-    const notes = db.prepare(`
+    const notes = await db.prepare(`
       SELECT id, user_id, content, target_date, is_completed, created_at
       FROM developer_notes
       WHERE user_id = ?
@@ -41,7 +41,7 @@ notesRouter.get('/', (req: AuthenticatedRequest, res) => {
 });
 
 // POST /api/notes - Create a new developer note
-notesRouter.post('/', (req: AuthenticatedRequest, res) => {
+notesRouter.post('/', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
@@ -63,7 +63,7 @@ notesRouter.post('/', (req: AuthenticatedRequest, res) => {
       targetDate = now.toISOString().split('T')[0];
     }
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO developer_notes (id, user_id, content, target_date, is_completed, created_at)
       VALUES (?, ?, ?, ?, 0, ?)
     `).run(id, userId, parsed.data.content, targetDate, now.toISOString());
@@ -85,7 +85,7 @@ notesRouter.post('/', (req: AuthenticatedRequest, res) => {
 });
 
 // PATCH /api/notes/:id - Toggle or update completion status
-notesRouter.patch('/:id', (req: AuthenticatedRequest, res) => {
+notesRouter.patch('/:id', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
@@ -93,13 +93,13 @@ notesRouter.patch('/:id', (req: AuthenticatedRequest, res) => {
     }
 
     const { id } = req.params;
-    const existing = db.prepare('SELECT * FROM developer_notes WHERE id = ? AND user_id = ?').get(id, userId) as any;
+    const existing = await db.prepare('SELECT * FROM developer_notes WHERE id = ? AND user_id = ?').get(id, userId) as any;
     if (!existing) {
       return res.status(404).json({ error: 'Note not found' });
     }
 
     const nextCompleted = existing.is_completed === 1 ? 0 : 1;
-    db.prepare('UPDATE developer_notes SET is_completed = ? WHERE id = ? AND user_id = ?').run(nextCompleted, id, userId);
+    await db.prepare('UPDATE developer_notes SET is_completed = ? WHERE id = ? AND user_id = ?').run(nextCompleted, id, userId);
 
     return res.json({ id, is_completed: nextCompleted });
   } catch (err: any) {
@@ -109,7 +109,7 @@ notesRouter.patch('/:id', (req: AuthenticatedRequest, res) => {
 });
 
 // DELETE /api/notes/:id - Delete a note
-notesRouter.delete('/:id', (req: AuthenticatedRequest, res) => {
+notesRouter.delete('/:id', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = getEffectiveUserId(req);
     if (!userId) {
@@ -117,7 +117,7 @@ notesRouter.delete('/:id', (req: AuthenticatedRequest, res) => {
     }
 
     const { id } = req.params;
-    db.prepare('DELETE FROM developer_notes WHERE id = ? AND user_id = ?').run(id, userId);
+    await db.prepare('DELETE FROM developer_notes WHERE id = ? AND user_id = ?').run(id, userId);
 
     return res.json({ success: true, id });
   } catch (err: any) {

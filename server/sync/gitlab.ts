@@ -34,9 +34,9 @@ export async function syncGitLab(
         action_needed, difficulty, bounty_amount, created_at, last_activity_at,
         last_synced_at, unread, notes
       ) VALUES (
-        @user_id, @id, @platform, @repo, @number, @title, @type, @url, @author, @status,
-        @action_needed, @difficulty, @bounty_amount, @created_at, @last_activity_at,
-        @last_synced_at, @unread, @notes
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?
       )
       ON CONFLICT(user_id, id) DO UPDATE SET
         title = excluded.title,
@@ -48,11 +48,16 @@ export async function syncGitLab(
     `);
 
     const insertEvent = db.prepare(`
-      INSERT OR REPLACE INTO activity_events (
+      INSERT INTO activity_events (
         id, user_id, contribution_id, actor, actor_avatar, type, review_state, body_excerpt, created_at
-      ) VALUES (
-        @id, @user_id, @contribution_id, @actor, @actor_avatar, @type, @review_state, @body_excerpt, @created_at
-      )
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        actor = excluded.actor,
+        actor_avatar = excluded.actor_avatar,
+        type = excluded.type,
+        review_state = excluded.review_state,
+        body_excerpt = excluded.body_excerpt,
+        created_at = excluded.created_at
     `);
 
     for (const mr of mrs) {
@@ -134,7 +139,7 @@ export async function syncGitLab(
         }
       }
 
-      const existing = db.prepare('SELECT last_activity_at, last_viewed_at, unread, notes FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as any;
+      const existing = await db.prepare('SELECT last_activity_at, last_viewed_at, unread, notes FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as any;
       const lastActivity = mr.updated_at || mr.created_at;
 
       // 3. Normalized unread logic
@@ -151,69 +156,69 @@ export async function syncGitLab(
         unread = ageDays <= 14 ? 1 : 0;
       }
 
-      insertContrib.run({
-        user_id: userId,
+      await insertContrib.run(
+        userId,
         id,
-        platform: 'gitlab',
-        repo: 'rtems/rtos/rtems',
-        number: mr.iid,
-        title: mr.title,
-        type: 'pr',
-        url: mr.web_url,
-        author: mr.author?.username || username,
+        'gitlab',
+        'rtems/rtos/rtems',
+        mr.iid,
+        mr.title,
+        'pr',
+        mr.web_url,
+        mr.author?.username || username,
         status,
         action_needed,
-        difficulty: 'hard',
-        bounty_amount: null,
-        created_at: mr.created_at,
-        last_activity_at: lastActivity,
-        last_synced_at: now,
+        'hard',
+        null,
+        mr.created_at,
+        lastActivity,
+        now,
         unread,
-        notes: existing?.notes || null
-      });
+        existing?.notes || null
+      );
 
       // Insert primary creation event
-      insertEvent.run({
-        id: `${userId}:${id}:init`,
-        user_id: userId,
-        contribution_id: id,
-        actor: mr.author?.username || username,
-        actor_avatar: mr.author?.avatar_url || null,
-        type: 'status-change',
-        review_state: null,
-        body_excerpt: mr.description ? mr.description.slice(0, 500) : 'Merge request opened on RTEMS GitLab',
-        created_at: mr.created_at
-      });
+      await insertEvent.run(
+        `${userId}:${id}:init`,
+        userId,
+        id,
+        mr.author?.username || username,
+        mr.author?.avatar_url || null,
+        'status-change',
+        null,
+        mr.description ? mr.description.slice(0, 500) : 'Merge request opened on RTEMS GitLab',
+        mr.created_at
+      );
 
       // Insert merge event if merged
       if (status === 'merged') {
         const merger = detail?.merged_by?.name || detail?.merged_by?.username || 'Chris Johns (Maintainer)';
-        insertEvent.run({
-          id: `${userId}:${id}:merged`,
-          user_id: userId,
-          contribution_id: id,
-          actor: merger,
-          actor_avatar: detail?.merged_by?.avatar_url || null,
-          type: 'review',
-          review_state: 'APPROVED',
-          body_excerpt: `Merged into master by ${merger}`,
-          created_at: detail?.merged_at || mr.updated_at || mr.created_at
-        });
+        await insertEvent.run(
+          `${userId}:${id}:merged`,
+          userId,
+          id,
+          merger,
+          detail?.merged_by?.avatar_url || null,
+          'review',
+          'APPROVED',
+          `Merged into master by ${merger}`,
+          detail?.merged_at || mr.updated_at || mr.created_at
+        );
       }
 
       // Insert maintainer discussion notes & reviews
       for (const note of fetchedNotes) {
-        insertEvent.run({
-          id: `${userId}:${id}:note:${note.id}`,
-          user_id: userId,
-          contribution_id: id,
-          actor: note.actor,
-          actor_avatar: note.avatar,
-          type: note.type || 'comment',
-          review_state: note.review_state || null,
-          body_excerpt: note.body.slice(0, 1000),
-          created_at: note.created_at
-        });
+        await insertEvent.run(
+          `${userId}:${id}:note:${note.id}`,
+          userId,
+          id,
+          note.actor,
+          note.avatar,
+          note.type || 'comment',
+          note.review_state || null,
+          note.body.slice(0, 1000),
+          note.created_at
+        );
       }
     }
 
@@ -309,16 +314,16 @@ export async function fetchAndHydrateGitLabUrl(
     }
   }
 
-  const existing = db.prepare('SELECT notes FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as any;
+  const existing = await db.prepare('SELECT notes FROM contributions WHERE user_id = ? AND id = ?').get(userId, id) as any;
 
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO contributions (
       user_id, id, platform, repo, number, title, type, url, author, status,
       action_needed, difficulty, bounty_amount, created_at, last_activity_at,
       last_synced_at, unread, notes
     ) VALUES (
-      @user_id, @id, 'gitlab', @repo, @number, @title, @type, @url, @author, @status,
-      @action_needed, 'medium', null, @createdAt, @lastActivityAt, @now, 1, @notes
+      ?, ?, 'gitlab', ?, ?, ?, ?, ?, ?, ?,
+      ?, 'medium', null, ?, ?, ?, 1, ?
     )
     ON CONFLICT(user_id, id) DO UPDATE SET
       title = excluded.title,
@@ -328,73 +333,78 @@ export async function fetchAndHydrateGitLabUrl(
       last_activity_at = excluded.last_activity_at,
       last_synced_at = excluded.last_synced_at,
       unread = 1
-  `).run({
-    user_id: userId,
+  `).run(
+    userId,
     id,
-    repo: projectPath,
+    projectPath,
     number,
     title,
     type,
-    url: mrData.web_url || `${host}/${projectPath}/-/${rawType}/${number}`,
+    mrData.web_url || `${host}/${projectPath}/-/${rawType}/${number}`,
     author,
     status,
-    action_needed: actionNeeded,
+    actionNeeded,
     createdAt,
     lastActivityAt,
     now,
-    notes: existing?.notes ?? null,
-  });
+    existing?.notes ?? null
+  );
 
   const insertEvent = db.prepare(`
-    INSERT OR REPLACE INTO activity_events (
+    INSERT INTO activity_events (
       id, user_id, contribution_id, actor, actor_avatar, type, review_state, body_excerpt, created_at
-    ) VALUES (
-      @id, @user_id, @contribution_id, @actor, @actor_avatar, @type, @review_state, @body_excerpt, @created_at
-    )
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      actor = excluded.actor,
+      actor_avatar = excluded.actor_avatar,
+      type = excluded.type,
+      review_state = excluded.review_state,
+      body_excerpt = excluded.body_excerpt,
+      created_at = excluded.created_at
   `);
 
-  insertEvent.run({
-    id: `${userId}:${id}:init`,
-    user_id: userId,
-    contribution_id: id,
-    actor: author,
-    actor_avatar: mrData.author?.avatar_url || null,
-    type: 'status-change',
-    review_state: null,
-    body_excerpt: body ? String(body).slice(0, 500) : `Opened: ${title}`,
-    created_at: createdAt,
-  });
+  await insertEvent.run(
+    `${userId}:${id}:init`,
+    userId,
+    id,
+    author,
+    mrData.author?.avatar_url || null,
+    'status-change',
+    null,
+    body ? String(body).slice(0, 500) : `Opened: ${title}`,
+    createdAt
+  );
 
   for (const n of notes) {
-    insertEvent.run({
-      id: `${userId}:${id}:note:${n.id}`,
-      user_id: userId,
-      contribution_id: id,
-      actor: n.author?.username || 'reviewer',
-      actor_avatar: n.author?.avatar_url || null,
-      type: 'comment',
-      review_state: null,
-      body_excerpt: n.body ? String(n.body).slice(0, 500) : 'Comment posted',
-      created_at: n.created_at || createdAt,
-    });
+    await insertEvent.run(
+      `${userId}:${id}:note:${n.id}`,
+      userId,
+      id,
+      n.author?.username || 'reviewer',
+      n.author?.avatar_url || null,
+      'comment',
+      null,
+      n.body ? String(n.body).slice(0, 500) : 'Comment posted',
+      n.created_at || createdAt
+    );
   }
 
   if (status === 'merged' && mrData.merged_at) {
     const merger = mrData.merged_by?.username || author;
-    insertEvent.run({
-      id: `${userId}:${id}:merged`,
-      user_id: userId,
-      contribution_id: id,
-      actor: merger,
-      actor_avatar: mrData.merged_by?.avatar_url || null,
-      type: 'status-change',
-      review_state: 'APPROVED',
-      body_excerpt: mrData.merged_by?.username
+    await insertEvent.run(
+      `${userId}:${id}:merged`,
+      userId,
+      id,
+      merger,
+      mrData.merged_by?.avatar_url || null,
+      'status-change',
+      'APPROVED',
+      mrData.merged_by?.username
         ? `Merge request merged by @${mrData.merged_by.username}`
         : 'Merge request merged upstream',
-      created_at: mrData.merged_at,
-    });
+      mrData.merged_at
+    );
   }
 
-  return db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id);
+  return await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, id);
 }

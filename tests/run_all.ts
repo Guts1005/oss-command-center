@@ -37,7 +37,8 @@ const testFiles = [
   'tests/security_hardening_ratelimit.test.ts',
   'tests/n8n_pipeline.test.ts',
   'tests/ai_stream.test.ts',
-  'tests/pr_tracking_and_security.test.ts'
+  'tests/pr_tracking_and_security.test.ts',
+  'tests/postgres_and_recovery.test.ts'
 ];
 
 let failed = false;

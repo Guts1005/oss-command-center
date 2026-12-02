@@ -23,7 +23,7 @@ process.env.DB_PATH = ':memory:';
 
 async function runNotificationsAndCronTests() {
   console.log('=== Running Real-World Notifications & Background Worker Tests ===');
-  initDatabase();
+  await initDatabase();
 
   // -------------------------------------------------------------
   // Test 1: Discord Embed Payload Formatter
@@ -164,12 +164,12 @@ async function runNotificationsAndCronTests() {
     const passHash = await hashPassword('password123');
 
     const testEmail = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}@test.com`;
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(testUserId, testEmail, passHash, 'Notif Tester', now, now);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO user_settings (
         user_id, audio_chime_enabled, sync_cadence_minutes, webhook_url, webhook_secret,
         webhook_events, slack_webhook_url, discord_webhook_url, background_sync_enabled,
@@ -272,19 +272,19 @@ async function runNotificationsAndCronTests() {
     const dummyUser = 'user_db_test_' + Date.now();
     const now = new Date().toISOString();
     const dummyEmail = `dbtest_${Date.now()}_${Math.random().toString(36).slice(2, 6)}@example.com`;
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, created_at, updated_at)
       VALUES (?, ?, 'hash', ?, ?)
     `).run(dummyUser, dummyEmail, now, now);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO user_settings (
         user_id, audio_chime_enabled, sync_cadence_minutes, slack_webhook_url,
         discord_webhook_url, background_sync_enabled, created_at, updated_at
       ) VALUES (?, 1, 30, 'https://hooks.slack.com/services/1', 'https://discord.com/api/webhooks/2', 0, ?, ?)
     `).run(dummyUser, now, now);
 
-    const saved = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(dummyUser) as any;
+    const saved = (await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(dummyUser)) as any;
     assert.strictEqual(saved.slack_webhook_url, 'https://hooks.slack.com/services/1');
     assert.strictEqual(saved.discord_webhook_url, 'https://discord.com/api/webhooks/2');
     assert.strictEqual(saved.background_sync_enabled, 0);

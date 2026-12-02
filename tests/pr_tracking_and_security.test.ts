@@ -13,7 +13,7 @@ import { syncUser } from '../server/sync/multi_engine.js';
 
 async function runTests() {
   console.log('=== Running PR Tracking, Merged Pagination & Security Tests ===\n');
-  initDatabase();
+  await initDatabase();
 
   let failTrackUrlWith403 = false;
   let lastAuthHeaderSeen: string | undefined;
@@ -329,7 +329,7 @@ async function runTests() {
 
     // 9. syncUser refuses legacy token-less rows instead of falling back to global server token
     process.env.GITHUB_TOKEN = 'ghp_global_server_secret';
-    db.prepare(
+    await db.prepare(
       `UPDATE user_integrations SET encrypted_token = NULL, token_iv = NULL, token_auth_tag = NULL WHERE user_id = ?`
     ).run(reg.data.user.id);
     const syncRes = await syncUser(reg.data.user.id);

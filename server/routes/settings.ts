@@ -28,14 +28,14 @@ const settingsSchema = z.object({
 });
 
 // GET /api/settings
-settingsRouter.get('/', (req: AuthenticatedRequest, res) => {
+settingsRouter.get('/', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.user!.id;
-    let settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    let settings = await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
 
     if (!settings) {
       const now = new Date().toISOString();
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO user_settings (
           user_id, audio_chime_enabled, sync_cadence_minutes, webhook_url,
           webhook_secret, webhook_events, slack_webhook_url, discord_webhook_url,
@@ -43,10 +43,10 @@ settingsRouter.get('/', (req: AuthenticatedRequest, res) => {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(userId, 1, 30, null, null, JSON.stringify(['action_needed', 'review', 'merged']), null, null, 1, now, now);
 
-      settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+      settings = await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
     }
 
-    const integrations = db.prepare(`
+    const integrations = await db.prepare(`
       SELECT platform, username, host, last_synced_at, sync_status,
              CASE WHEN encrypted_token IS NOT NULL THEN 1 ELSE 0 END as has_token
       FROM user_integrations
@@ -100,7 +100,7 @@ settingsRouter.get('/', (req: AuthenticatedRequest, res) => {
 });
 
 // POST /api/settings
-settingsRouter.post('/', (req: AuthenticatedRequest, res) => {
+settingsRouter.post('/', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.user!.id;
     const parseResult = settingsSchema.safeParse(req.body);
@@ -124,11 +124,11 @@ settingsRouter.post('/', (req: AuthenticatedRequest, res) => {
       email_digest_address,
     } = parseResult.data;
 
-    let settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    let settings = await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
     const now = new Date().toISOString();
 
     if (!settings) {
-      db.prepare(`
+      await db.prepare(`
         INSERT INTO user_settings (
           user_id, audio_chime_enabled, sync_cadence_minutes, webhook_url,
           webhook_secret, webhook_events, slack_webhook_url, discord_webhook_url,
@@ -169,7 +169,7 @@ settingsRouter.post('/', (req: AuthenticatedRequest, res) => {
       const newEmailCadence = email_digest_cadence !== undefined ? email_digest_cadence : (settings.email_digest_cadence || 'weekly');
       const newEmailAddr = email_digest_address !== undefined ? email_digest_address : settings.email_digest_address;
 
-      db.prepare(`
+      await db.prepare(`
         UPDATE user_settings
         SET audio_chime_enabled = ?,
             sync_cadence_minutes = ?,
@@ -205,7 +205,7 @@ settingsRouter.post('/', (req: AuthenticatedRequest, res) => {
       );
     }
 
-    const updated = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const updated = await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
 
     let parsedEvents: string[] = ['action_needed', 'review', 'merged'];
     try {
@@ -244,7 +244,7 @@ settingsRouter.post('/webhook-test', async (req: AuthenticatedRequest, res) => {
   const startTime = Date.now();
   try {
     const userId = req.user!.id;
-    const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const settings = await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
 
     const targetUrl = (req.body.webhook_url || (settings && settings.webhook_url) || '').trim();
     if (!targetUrl) {
@@ -305,7 +305,7 @@ settingsRouter.post('/slack-test', async (req: AuthenticatedRequest, res) => {
   const startTime = Date.now();
   try {
     const userId = req.user!.id;
-    const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const settings = await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
     const targetUrl = (req.body.slack_webhook_url || (settings && settings.slack_webhook_url) || '').trim();
 
     if (!targetUrl) {
@@ -348,7 +348,7 @@ settingsRouter.post('/discord-test', async (req: AuthenticatedRequest, res) => {
   const startTime = Date.now();
   try {
     const userId = req.user!.id;
-    const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const settings = await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
     const targetUrl = (req.body.discord_webhook_url || (settings && settings.discord_webhook_url) || '').trim();
 
     if (!targetUrl) {
@@ -391,7 +391,7 @@ settingsRouter.post('/n8n-test', async (req: AuthenticatedRequest, res) => {
   const startTime = Date.now();
   try {
     const userId = req.user!.id;
-    const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const settings = await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as any;
     const targetUrl = (req.body.n8n_webhook_url !== undefined
       ? req.body.n8n_webhook_url
       : (settings && settings.n8n_webhook_url) || '').trim();
@@ -549,13 +549,13 @@ settingsRouter.get('/n8n-template', (_req: AuthenticatedRequest, res) => {
 });
 
 // GET /api/settings/export: Export tenant contribution data and preferences
-settingsRouter.get('/export', (req: AuthenticatedRequest, res) => {
+settingsRouter.get('/export', async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.user!.id;
-    const user = db.prepare('SELECT id, email, display_name, created_at FROM users WHERE id = ?').get(userId) as any;
-    const contributions = db.prepare('SELECT * FROM contributions WHERE user_id = ? ORDER BY created_at DESC').all(userId) as any[];
-    const events = db.prepare('SELECT * FROM activity_events WHERE user_id = ? ORDER BY created_at DESC').all(userId) as any[];
-    const settings = db.prepare('SELECT audio_chime_enabled, sync_cadence_minutes, webhook_url, webhook_events, created_at, updated_at FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const user = await db.prepare('SELECT id, email, display_name, created_at FROM users WHERE id = ?').get(userId) as any;
+    const contributions = await db.prepare('SELECT * FROM contributions WHERE user_id = ? ORDER BY created_at DESC').all(userId) as any[];
+    const events = await db.prepare('SELECT * FROM activity_events WHERE user_id = ? ORDER BY created_at DESC').all(userId) as any[];
+    const settings = await db.prepare('SELECT audio_chime_enabled, sync_cadence_minutes, webhook_url, webhook_events, created_at, updated_at FROM user_settings WHERE user_id = ?').get(userId) as any;
 
     const exportPayload = {
       version: '1.0',

@@ -10,7 +10,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { apiRouter } from '../server/routes/index.js';
 
-initDatabase();
+await initDatabase();
 
 const app = express();
 app.use(express.json({
@@ -42,17 +42,17 @@ async function run() {
     const webhookSecret = 'test_webhook_secret_key_456';
     const now = new Date().toISOString();
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(userId, `dev_${Date.now()}@example.com`, passwordHash, 'Webhook Tester', now, now);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO sessions (id, user_id, expires_at, created_at)
       VALUES (?, ?, ?, ?)
     `).run(token, userId, new Date(Date.now() + 86400000).toISOString(), now);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO user_settings (user_id, audio_chime_enabled, sync_cadence_minutes, webhook_secret, created_at, updated_at)
       VALUES (?, 1, 30, ?, ?, ?)
     `).run(userId, webhookSecret, now, now);
@@ -61,7 +61,7 @@ async function run() {
     const testPrNum = 42;
     const testContribId = `gh:${testRepo}#${testPrNum}`;
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -127,7 +127,7 @@ async function run() {
       throw new Error(`Test 4 Failed: Expected 200 for review webhook, got: ${reviewRes.status}`);
     }
 
-    const updatedReviewContrib = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId) as any;
+    const updatedReviewContrib = (await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId)) as any;
     if (updatedReviewContrib.action_needed !== 'push-changes' || updatedReviewContrib.unread !== 1) {
       throw new Error(`Test 4 Failed: Expected action_needed=push-changes and unread=1, got: ${updatedReviewContrib.action_needed}`);
     }
@@ -159,7 +159,7 @@ async function run() {
       throw new Error(`Test 5 Failed: Expected 200 for comment webhook, got: ${commentRes.status}`);
     }
 
-    const updatedCommentContrib = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId) as any;
+    const updatedCommentContrib = (await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId)) as any;
     if (updatedCommentContrib.action_needed !== 'reply' || updatedCommentContrib.unread !== 1) {
       throw new Error(`Test 5 Failed: Expected action_needed=reply and unread=1, got: ${updatedCommentContrib.action_needed}`);
     }
@@ -191,7 +191,7 @@ async function run() {
       throw new Error(`Test 6 Failed: Expected 200 for synchronize webhook, got: ${syncRes.status}`);
     }
 
-    const updatedSyncContrib = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId) as any;
+    const updatedSyncContrib = (await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId)) as any;
     if (updatedSyncContrib.action_needed !== 'none') {
       throw new Error(`Test 6 Failed: Expected action_needed=none after author push, got: ${updatedSyncContrib.action_needed}`);
     }
@@ -223,7 +223,7 @@ async function run() {
       throw new Error(`Test 7 Failed: Expected 200 for merge webhook, got: ${mergeRes.status}`);
     }
 
-    const updatedMergeContrib = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId) as any;
+    const updatedMergeContrib = (await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, testContribId)) as any;
     if (updatedMergeContrib.status !== 'merged') {
       throw new Error(`Test 7 Failed: Expected status=merged, got: ${updatedMergeContrib.status}`);
     }
@@ -234,7 +234,7 @@ async function run() {
     const gitlabIid = 88;
     const gitlabContribId = `gl:${gitlabRepo}!${gitlabIid}`;
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -273,7 +273,7 @@ async function run() {
       throw new Error(`Test 8b Failed: Expected 200 for GitLab webhook, got: ${glRes.status}`);
     }
 
-    const updatedGlContrib = db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, gitlabContribId) as any;
+    const updatedGlContrib = (await db.prepare('SELECT * FROM contributions WHERE user_id = ? AND id = ?').get(userId, gitlabContribId)) as any;
     if (updatedGlContrib.status !== 'merged') {
       throw new Error(`Test 8c Failed: Expected status=merged for GitLab MR, got: ${updatedGlContrib.status}`);
     }

@@ -10,7 +10,7 @@ import { Server } from 'http';
 async function runMultiTenantTests() {
   console.log('=== Running Multi-Tenant End-to-End Integration Tests ===');
 
-  initDatabase();
+  await initDatabase();
 
   const app = express();
   app.use(express.json());
@@ -79,7 +79,7 @@ async function runMultiTenantTests() {
     }
 
     // Verify token is encrypted in DB
-    const dbInt = db.prepare('SELECT * FROM user_integrations WHERE user_id = ?').get(userA.id) as any;
+    const dbInt = (await db.prepare('SELECT * FROM user_integrations WHERE user_id = ?').get(userA.id)) as any;
     if (!dbInt || !dbInt.encrypted_token || dbInt.encrypted_token.includes('aliceSecretPat')) {
       throw new Error('SECURITY VIOLATION: Access token stored in plaintext or unencrypted!');
     }

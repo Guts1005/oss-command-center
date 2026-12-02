@@ -8,11 +8,11 @@ import { sendEmail, getActiveEmailProvider } from '../email/transporter.js';
 export const digestRouter = Router();
 
 // GET /api/digest/preview - Preview the rendered HTML digest for the logged-in user
-digestRouter.get('/preview', requireAuth, (req: AuthenticatedRequest, res) => {
+digestRouter.get('/preview', requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.user!.id;
     const cadence = req.query.cadence === 'daily' ? 'daily' : 'weekly';
-    const summary = compileUserDigest(userId, cadence);
+    const summary = await compileUserDigest(userId, cadence);
 
     const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
     const host = req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3100';
@@ -53,14 +53,14 @@ digestRouter.post('/test', requireAuth, async (req: AuthenticatedRequest, res) =
     }
 
     const cadence = parseResult.data.cadence || 'weekly';
-    const settings = db.prepare('SELECT email_digest_address FROM user_settings WHERE user_id = ?').get(userId) as any;
+    const settings = await db.prepare('SELECT email_digest_address FROM user_settings WHERE user_id = ?').get(userId) as any;
     const targetEmail = parseResult.data.email || settings?.email_digest_address || req.user!.email;
 
     if (!targetEmail) {
       return res.status(400).json({ error: 'No destination email address found' });
     }
 
-    const summary = compileUserDigest(userId, cadence);
+    const summary = await compileUserDigest(userId, cadence);
 
     const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
     const host = req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3100';

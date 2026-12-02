@@ -19,7 +19,7 @@ process.env.DB_PATH = ':memory:';
 
 async function runOAuthTests() {
   console.log('=== Running OAuth 2.0 Social Login Tests ===');
-  initDatabase();
+  await initDatabase();
 
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, resolve));
@@ -61,22 +61,22 @@ async function runOAuthTests() {
     // Test 3: OAuth State Token Generation & CSRF Protection
     // -------------------------------------------------------------
     {
-      const state = createOAuthState('github', '/?view=analytics');
+      const state = await createOAuthState('github', '/?view=analytics');
       assert.strictEqual(typeof state, 'string');
       assert.strictEqual(state.length, 64); // 32 bytes hex
 
       // Validation 1: First check succeeds and returns redirectUrl
-      const firstCheck = validateAndConsumeOAuthState(state, 'github');
+      const firstCheck = await validateAndConsumeOAuthState(state, 'github');
       assert.strictEqual(firstCheck.valid, true);
       assert.strictEqual(firstCheck.redirectUrl, '/?view=analytics');
 
       // Validation 2: Replay attack fails (atomically consumed)
-      const replayCheck = validateAndConsumeOAuthState(state, 'github');
+      const replayCheck = await validateAndConsumeOAuthState(state, 'github');
       assert.strictEqual(replayCheck.valid, false);
 
       // Validation 3: Non-existent or provider mismatched state fails
-      const invalidState = createOAuthState('gitlab');
-      const wrongProvider = validateAndConsumeOAuthState(invalidState, 'github');
+      const invalidState = await createOAuthState('gitlab');
+      const wrongProvider = await validateAndConsumeOAuthState(invalidState, 'github');
       assert.strictEqual(wrongProvider.valid, false);
 
       console.log('✔ Test 3: OAuth state creation, single-use consumption, and CSRF defense verified.');
@@ -122,19 +122,19 @@ async function runOAuthTests() {
       assert.strictEqual(user.display_name, 'Octo Developer');
       assert.strictEqual(user.github_id, `gh_user_${testSuffix}`);
 
-      // Verify user exists in SQLite
-      const dbUser = db.prepare('SELECT id, email, password_hash, github_id FROM users WHERE id = ?').get(user.id) as any;
+      // Verify user exists in DB
+      const dbUser = (await db.prepare('SELECT id, email, password_hash, github_id FROM users WHERE id = ?').get(user.id)) as any;
       assert(dbUser);
       assert.strictEqual(dbUser.github_id, `gh_user_${testSuffix}`);
       assert(dbUser.password_hash);
 
       // Verify user_settings created automatically
-      const settings = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(user.id) as any;
+      const settings = (await db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(user.id)) as any;
       assert(settings);
       assert.strictEqual(settings.audio_chime_enabled, 1);
 
       // Verify integration created with AES-256-GCM encrypted token
-      const integration = db.prepare('SELECT * FROM user_integrations WHERE user_id = ? AND platform = ?').get(user.id, 'github') as any;
+      const integration = (await db.prepare('SELECT * FROM user_integrations WHERE user_id = ? AND platform = ?').get(user.id, 'github')) as any;
       assert(integration);
       assert.strictEqual(integration.username, `octo_tester_${testSuffix}`);
       assert(integration.encrypted_token);
@@ -176,11 +176,11 @@ async function runOAuthTests() {
       assert.strictEqual(user.id, existingUserId);
 
       // Verify gitlab_id was linked in database
-      const dbUser = db.prepare('SELECT id, email, gitlab_id FROM users WHERE id = ?').get(existingUserId) as any;
+      const dbUser = (await db.prepare('SELECT id, email, gitlab_id FROM users WHERE id = ?').get(existingUserId)) as any;
       assert.strictEqual(dbUser.gitlab_id, `gl_user_${linkSuffix}`);
 
       // Verify integration stored
-      const integration = db.prepare('SELECT * FROM user_integrations WHERE user_id = ? AND platform = ?').get(existingUserId, 'gitlab') as any;
+      const integration = (await db.prepare('SELECT * FROM user_integrations WHERE user_id = ? AND platform = ?').get(existingUserId, 'gitlab')) as any;
       assert(integration);
       const decrypted = decryptSecret(integration.encrypted_token, integration.token_iv, integration.token_auth_tag);
       assert.strictEqual(decrypted, mockGitLabToken);

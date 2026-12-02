@@ -23,7 +23,7 @@ process.env.DB_PATH = ':memory:';
 
 async function runEmailDigestTests() {
   console.log('=== Running Email Digest Engine Tests ===');
-  initDatabase();
+  await initDatabase();
 
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, resolve));
@@ -43,17 +43,17 @@ async function runEmailDigestTests() {
     const oldDate = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000).toISOString();
     const recentMergeDate = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(testUserId, testEmail, await hashPassword('TestPassword123!'), 'DigestDev', now, now);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO sessions (id, user_id, expires_at, created_at)
       VALUES (?, ?, ?, ?)
     `).run(sessionToken, testUserId, new Date(Date.now() + 86400000).toISOString(), now);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO user_settings (
         user_id, audio_chime_enabled, sync_cadence_minutes, background_sync_enabled,
         email_digest_enabled, email_digest_cadence, email_digest_address, created_at, updated_at
@@ -62,7 +62,7 @@ async function runEmailDigestTests() {
 
     // Ingest Test Contributions:
     // 1. Action Needed (push-changes)
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -72,7 +72,7 @@ async function runEmailDigestTests() {
     `).run(testUserId, crypto.randomUUID(), now, now, now);
 
     // 2. Action Needed (owe-reply)
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -82,7 +82,7 @@ async function runEmailDigestTests() {
     `).run(testUserId, crypto.randomUUID(), now, now, now);
 
     // 3. Awaiting Review (action_needed = none, stale > 14 days)
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -92,7 +92,7 @@ async function runEmailDigestTests() {
     `).run(testUserId, crypto.randomUUID(), oldDate, oldDate, now);
 
     // 4. Recently Merged (within last 7 days)
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -110,7 +110,7 @@ async function runEmailDigestTests() {
     // Test 1: Compile Digest Data Aggregation
     // -------------------------------------------------------------
     {
-      const summary = compileUserDigest(testUserId, 'weekly');
+      const summary = await compileUserDigest(testUserId, 'weekly');
       assert.strictEqual(summary.user.id, testUserId);
       assert.strictEqual(summary.user.displayName, 'DigestDev');
       assert.strictEqual(summary.actionNeeded.length, 2);
@@ -128,7 +128,7 @@ async function runEmailDigestTests() {
     // Test 2: HTML & Plain-Text Digest Template Rendering
     // -------------------------------------------------------------
     {
-      const summary = compileUserDigest(testUserId, 'weekly');
+      const summary = await compileUserDigest(testUserId, 'weekly');
       const html = renderDigestHtml(summary, 'http://localhost:3100');
       const text = renderDigestText(summary, 'http://localhost:3100');
 
@@ -264,7 +264,7 @@ async function runEmailDigestTests() {
 
       // Set user's last_email_digest_at to 10 days ago (due for weekly digest)
       const pastDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
-      db.prepare(`
+      await db.prepare(`
         UPDATE user_settings
         SET email_digest_enabled = 1,
             email_digest_cadence = 'weekly',
@@ -282,7 +282,7 @@ async function runEmailDigestTests() {
       assert(dispatchedRecord.subject.includes('Weekly Contribution Briefing'));
 
       // Check that user_settings.last_email_digest_at was updated to now
-      const updatedSettings = db.prepare('SELECT last_email_digest_at FROM user_settings WHERE user_id = ?').get(testUserId) as any;
+      const updatedSettings = (await db.prepare('SELECT last_email_digest_at FROM user_settings WHERE user_id = ?').get(testUserId)) as any;
       assert(updatedSettings.last_email_digest_at > pastDate);
 
       console.log('✔ Test 7: Background Sync Worker autonomous email digest trigger verified.');
@@ -291,10 +291,10 @@ async function runEmailDigestTests() {
     console.log('\n🎉 ALL EMAIL DIGEST ENGINE TESTS PASSED 100%!\n');
   } finally {
     try {
-      db.prepare('DELETE FROM contributions WHERE user_id = ?').run(testUserId);
-      db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(testUserId);
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(testUserId);
-      db.prepare('DELETE FROM users WHERE id = ?').run(testUserId);
+      await db.prepare('DELETE FROM contributions WHERE user_id = ?').run(testUserId);
+      await db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(testUserId);
+      await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(testUserId);
+      await db.prepare('DELETE FROM users WHERE id = ?').run(testUserId);
     } catch {
       // Ignore cleanup error
     }

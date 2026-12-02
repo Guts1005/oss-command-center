@@ -308,15 +308,34 @@ const AppContent: React.FC = () => {
     return () => window.removeEventListener('oss:auth:unauthorized', handleUnauthorized);
   }, []);
 
-  // Handle OAuth callback parameters in URL
+  const [initialResetToken, setInitialResetToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('reset_token');
+  });
+
+  const closeAuthModal = useCallback(() => {
+    setIsAuthModalOpen(false);
+    setInitialResetToken(null);
+  }, []);
+
+  // Handle OAuth callback parameters and password reset link tokens in URL
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const oauthStatus = params.get('oauth');
     const oauthSetup = params.get('oauth_setup');
     const oauthError = params.get('error');
+    const resetToken = params.get('reset_token');
 
-    if (oauthStatus === 'success') {
+    if (resetToken) {
+      setInitialResetToken(resetToken);
+      setIsAuthModalOpen(true);
+      params.delete('reset_token');
+      const newQuery = params.toString();
+      const newUrl = window.location.pathname + (newQuery ? `?${newQuery}` : '') + window.location.hash;
+      window.history.replaceState({}, document.title, newUrl);
+    } else if (oauthStatus === 'success') {
       params.delete('oauth');
       const newQuery = params.toString();
       const newUrl = window.location.pathname + (newQuery ? `?${newQuery}` : '') + window.location.hash;
@@ -579,7 +598,7 @@ const AppContent: React.FC = () => {
         if (isCookieModalOpen) {
           setIsCookieModalOpen(false);
         } else if (isAuthModalOpen) {
-          setIsAuthModalOpen(false);
+          closeAuthModal();
         } else if (isIntegrationsModalOpen) {
           setIsIntegrationsModalOpen(false);
         } else if (isTrackModalOpen) {
@@ -615,7 +634,7 @@ const AppContent: React.FC = () => {
   useModalHistory(isTrackModalOpen, () => setIsTrackModalOpen(false), 'track');
   useModalHistory(isIntegrationsModalOpen, () => setIsIntegrationsModalOpen(false), 'vault');
   useModalHistory(isGuideModalOpen, () => setIsGuideModalOpen(false), 'guide');
-  useModalHistory(isAuthModalOpen, () => setIsAuthModalOpen(false), 'auth');
+  useModalHistory(isAuthModalOpen, closeAuthModal, 'auth');
   useModalHistory(isCommandPaletteOpen, () => setIsCommandPaletteOpen(false), 'command-palette');
   useModalHistory(isCookieModalOpen, () => setIsCookieModalOpen(false), 'cookie-preferences');
   useModalHistory(isNotesModalOpen, () => setIsNotesModalOpen(false), 'notes');
@@ -836,7 +855,9 @@ const AppContent: React.FC = () => {
       {/* User Auth Modal */}
       <AuthModal
         isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
+        onClose={closeAuthModal}
+        initialResetToken={initialResetToken}
+        onClearResetToken={() => setInitialResetToken(null)}
         onSuccess={() => {
           fetchStats();
           fetchContributions();

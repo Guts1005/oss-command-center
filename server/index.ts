@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import helmet from 'helmet';
 import compression from 'compression';
 import { globalApiLimiter } from './middleware/rate_limit.js';
-import { db, initDatabase } from './db.js';
+import { db, initDatabase, closeDatabase, isPostgres } from './db.js';
 import { apiRouter } from './routes/index.js';
 import { startBackgroundSyncWorker, stopBackgroundSyncWorker, executeBackgroundSyncPass } from './sync/worker.js';
 import { sseManager } from './sse.js';
@@ -97,13 +97,26 @@ app.use(express.json({
 
 app.use(cookieParser());
 
-// 5. Initialize SQLite Multi-Tenant Schema
-initDatabase();
+// 5. Initialize Database Multi-Tenant Schema (SQLite or hosted PostgreSQL)
+const dbReadyPromise = initDatabase().catch(err => {
+  console.error('[Database] Initialization error:', err);
+  throw err;
+});
+
+app.use(async (_req, _res, next) => {
+  try {
+    await dbReadyPromise;
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // 6. Production Health Check Probes (/health and /api/health)
-app.get(['/health', '/api/health'], (_req, res) => {
+app.get(['/health', '/api/health'], async (_req, res) => {
   try {
-    const dbCheck = db.prepare('SELECT 1 as alive').get() as { alive: number } | undefined;
+    await dbReadyPromise;
+    const dbCheck = await db.prepare('SELECT 1 as alive').get() as { alive: number } | undefined;
     if (!dbCheck || dbCheck.alive !== 1) {
       return res.status(503).json({
         status: 'degraded',
@@ -117,6 +130,7 @@ app.get(['/health', '/api/health'], (_req, res) => {
       timestamp: new Date().toISOString(),
       uptimeSeconds: Math.floor(process.uptime()),
       database: 'connected',
+      databaseEngine: isPostgres() ? 'postgresql' : 'sqlite',
       version: '1.0.0',
       environment: process.env.NODE_ENV || 'development',
     });
@@ -196,11 +210,13 @@ if (process.env.NODE_ENV !== 'test' && isDirectEntry) {
     console.log(`  Listening on: http://localhost:${PORT}`);
     console.log(`======================================================\n`);
 
-    // Start autonomous background sync worker
-    startBackgroundSyncWorker();
-
-    // Initial background sync cycle
-    executeBackgroundSyncPass().catch(err => console.error('[Startup Sync Error]:', err));
+    // Wait for schema initialization before running background sync worker
+    dbReadyPromise
+      .then(() => {
+        startBackgroundSyncWorker();
+        return executeBackgroundSyncPass();
+      })
+      .catch(err => console.error('[Startup Sync Error]:', err));
   });
 
   const handleShutdown = (signal: string) => {
@@ -208,13 +224,11 @@ if (process.env.NODE_ENV !== 'test' && isDirectEntry) {
     stopBackgroundSyncWorker();
 
     if (server) {
-      server.close(() => {
+      server.close(async () => {
         console.log('[Server] HTTP listener closed.');
         try {
-          // Checkpoint WAL journal and cleanly close SQLite database connection
-          db.pragma('wal_checkpoint(TRUNCATE)');
-          db.close();
-          console.log('[Database] SQLite WAL checkpointed and closed cleanly.');
+          await closeDatabase();
+          console.log('[Database] Connection closed cleanly.');
         } catch (dbErr) {
           console.error('[Database Error during shutdown]:', dbErr);
         }

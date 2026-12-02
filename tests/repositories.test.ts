@@ -9,7 +9,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { apiRouter } from '../server/routes/index.js';
 
-initDatabase();
+await initDatabase();
 
 const app = express();
 app.use(express.json());
@@ -46,12 +46,12 @@ async function run() {
     const twoDaysAgo = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
     const threeDaysAgo = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(userId, `${userId}@example.com`, passHash, 'Repo Dev', nowIso, nowIso);
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO sessions (id, user_id, expires_at, created_at)
       VALUES (?, ?, ?, ?)
     `).run(token, userId, expiresAt, nowIso);
@@ -59,7 +59,7 @@ async function run() {
     // Repo 1: facebook/react (GitHub) with 2 contributions
     // PR 1: merged, created 3 days ago, reviewed 2.5 hours later (Fast)
     const pr1Id = 'repo-pr-1-' + Date.now();
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -71,7 +71,7 @@ async function run() {
     );
 
     const reviewTimePr1 = new Date(new Date(threeDaysAgo).getTime() + 2.5 * 3600 * 1000).toISOString();
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO activity_events (
         id, user_id, contribution_id, actor, type, created_at
       ) VALUES (?, ?, ?, ?, ?, ?)
@@ -81,7 +81,7 @@ async function run() {
 
     // PR 2: open, no action needed
     const pr2Id = 'repo-pr-2-' + Date.now();
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -94,7 +94,7 @@ async function run() {
 
     // Repo 2: inkscape/inkscape (GitLab) with 1 contribution with action needed
     const pr3Id = 'repo-pr-3-' + Date.now();
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO contributions (
         user_id, id, platform, repo, number, title, type, url, author, status,
         action_needed, created_at, last_activity_at, last_synced_at, unread
@@ -156,11 +156,11 @@ async function run() {
     // Test 4: Multi-tenant isolation (User B sees zero repositories)
     const userBId = 'repo_user_b_' + Date.now();
     const tokenB = generateSessionToken();
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (id, email, password_hash, display_name, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `).run(userBId, `${userBId}@example.com`, passHash, 'User B', nowIso, nowIso);
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO sessions (id, user_id, expires_at, created_at)
       VALUES (?, ?, ?, ?)
     `).run(tokenB, userBId, expiresAt, nowIso);
